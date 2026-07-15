@@ -99,6 +99,29 @@ Hai thư mục `data/` và `secrets/` là volume bền vững. Cần sao lưu ch
 
 Dockerfile và `compose.yaml` đã được chuẩn bị cho Java 17. Xem [ARMBIAN-TELEGRAM.md](ARMBIAN-TELEGRAM.md) để triển khai trên TV box S905X chạy Armbian ARM64.
 
+### Chạy từ GitHub trên Ubuntu/Armbian
+
+Sau khi đã cài Git, Docker Engine và Docker Compose plugin, chạy:
+
+```sh
+sudo timedatectl set-ntp true
+git clone https://github.com/vungocthang217-crypto/timgiare-shopee.git
+cd timgiare-shopee
+sh scripts/check-armbian-device.sh
+cp .env.example .env
+nano .env
+chmod 600 .env
+sh scripts/deploy-armbian.sh
+```
+
+Điền token/API key mới và bản băm mật khẩu vào `.env`; không đưa mật khẩu thô vào file. Kiểm tra sau khi chạy:
+
+```sh
+docker compose ps
+curl http://127.0.0.1:8080/api/health
+curl http://127.0.0.1:8080/api/telegram/status
+```
+
 Trong lúc chưa có quyền truy cập dữ liệu, giao diện cung cấp nút **Xem kết quả thật trên Shopee** cho từng từ khóa và luôn gắn nhãn rõ dữ liệu so sánh demo.
 
 ## Affiliate không cần API

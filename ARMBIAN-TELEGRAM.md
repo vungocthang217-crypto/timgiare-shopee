@@ -9,10 +9,11 @@ Telegram bot chạy bằng **long polling**: container chủ động kết nối
 - Container hiện tại cần Armbian 64-bit với kiến trúc `aarch64` hoặc `arm64`.
 - Cần Docker Engine, Docker Compose plugin và kết nối Internet ra `api.telegram.org` qua HTTPS (cổng 443).
 
-Sao chép thư mục dự án vào box, sau đó chạy:
+Tải dự án từ GitHub vào box, sau đó chạy:
 
 ```sh
-cd shopee-price-compare
+git clone https://github.com/vungocthang217-crypto/timgiare-shopee.git
+cd timgiare-shopee
 sh scripts/check-armbian-device.sh
 ```
 
