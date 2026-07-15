@@ -1,0 +1,625 @@
+HUONG DAN TRIỂN KHAI TIM.GIA.RE SHOPEE LÊN ARMBIAN/UBUNTU
+===========================================================
+
+Repository:
+https://github.com/vungocthang217-crypto/timgiare-shopee
+
+Thiết bị dự kiến: TV Box chip Amlogic S905X chạy Armbian/Ubuntu 64-bit.
+
+LƯU Ý BẢO MẬT
+--------------
+
+- Không sử dụng lại Telegram token hoặc Gemini API key đã từng gửi trong đoạn chat.
+- Hãy thu hồi token/key cũ và tạo token/key mới trước khi triển khai.
+- Không gửi nội dung file .env cho người khác và không đưa file .env lên GitHub.
+- Repository GitHub phải để PRIVATE. Không thêm collaborator nếu không thật sự cần.
+- TV Box chỉ được cấp Deploy key quyền đọc; không bật quyền ghi cho key này.
+- Repository từng ở chế độ public. Chuyển sang private chỉ chặn truy cập công khai
+  từ thời điểm chuyển đổi, không thể thu hồi những bản sao người khác đã tải trước đó.
+- Repo private chỉ bảo vệ mã nguồn. Khi bật Quick Tunnel, website vẫn công khai cho
+  bất kỳ ai có đường link truy cập.
+- Những lệnh từ mục 2 trở đi được chạy trên TV Box sau khi đã đăng nhập SSH.
+
+
+1. KẾT NỐI SSH TỪ MÁY WINDOWS
+-----------------------------
+
+Mở PowerShell và chạy:
+
+ssh TEN_USER@IP_CUA_TV_BOX
+
+Ví dụ:
+
+ssh root@192.168.1.50
+
+Nếu chưa biết IP của TV Box, chạy trực tiếp trên TV Box:
+
+hostname -I
+
+
+2. KIỂM TRA HỆ THỐNG
+--------------------
+
+cat /etc/os-release
+uname -m
+free -h
+df -h /
+timedatectl status
+
+Với S905X, kết quả của "uname -m" phải là:
+
+aarch64
+
+hoặc:
+
+arm64
+
+Nếu kết quả là armv7l hoặc armv6l thì hệ điều hành đang là 32-bit và image
+Java hiện tại chưa phù hợp. Cần cài lại Armbian 64-bit trước khi tiếp tục.
+
+Bật đồng bộ thời gian:
+
+sudo timedatectl set-ntp true
+
+
+3. KIỂM TRA DOCKER
+------------------
+
+docker --version
+docker compose version
+
+Nếu cả hai lệnh đều hiện phiên bản, chuyển thẳng đến mục 5.
+
+Nếu chưa có Docker, kiểm tra loại hệ điều hành:
+
+. /etc/os-release
+echo "$ID"
+
+
+3A. CÀI DOCKER NẾU HỆ ĐIỀU HÀNH LÀ UBUNTU
+------------------------------------------------
+
+Chỉ chạy phần này nếu "echo $ID" trả về ubuntu:
+
+sudo apt update
+sudo apt install -y git nano ca-certificates curl openssh-client
+
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+  -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+
+sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io \
+  docker-buildx-plugin docker-compose-plugin
+
+Tài liệu chính thức:
+https://docs.docker.com/engine/install/ubuntu/
+
+
+3B. CÀI DOCKER NẾU HỆ ĐIỀU HÀNH LÀ DEBIAN
+------------------------------------------------
+
+Chỉ chạy phần này nếu "echo $ID" trả về debian:
+
+sudo apt update
+sudo apt install -y git nano ca-certificates curl openssh-client
+
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/debian/gpg \
+  -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+
+sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/debian
+Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io \
+  docker-buildx-plugin docker-compose-plugin
+
+Tài liệu chính thức:
+https://docs.docker.com/engine/install/debian/
+
+
+3C. BẬT DOCKER VÀ CẤP QUYỀN CHO USER
+------------------------------------
+
+sudo systemctl enable --now docker.service
+sudo systemctl enable --now containerd.service
+sudo usermod -aG docker "$USER"
+newgrp docker
+
+Kiểm tra lại:
+
+docker run --rm hello-world
+docker compose version
+
+Lưu ý: tài khoản thuộc nhóm docker có quyền quản trị rất cao trên thiết bị.
+
+
+4. CÀI GIT/NANO/SSH NẾU DOCKER ĐÃ CÓ SẴN
+----------------------------------------
+
+Nếu đã bỏ qua phần cài Docker thì bảo đảm có Git, Nano và SSH client:
+
+sudo apt update
+sudo apt install -y git nano curl ca-certificates openssh-client
+
+
+5. CẤP QUYỀN ĐỌC REPO PRIVATE VÀ TẢI DỰ ÁN
+-------------------------------------------
+
+Repository được đặt ở chế độ private nên TV Box cần một Deploy key chỉ có quyền
+đọc. Cách này an toàn hơn việc lưu mật khẩu hoặc GitHub token trong câu lệnh.
+
+Tạo riêng một khóa SSH trên TV Box. Khối lệnh không ghi đè khóa nếu chạy lại:
+
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+
+if [ ! -f "$HOME/.ssh/timgiare_github" ]; then
+  ssh-keygen -t ed25519 -C "timgiare-armbian-readonly" \
+    -f "$HOME/.ssh/timgiare_github" -N ""
+fi
+
+Hiển thị khóa công khai:
+
+cat "$HOME/.ssh/timgiare_github.pub"
+
+Sao chép toàn bộ dòng bắt đầu bằng ssh-ed25519. Trên trình duyệt đã đăng nhập
+đúng tài khoản GitHub, mở:
+
+https://github.com/vungocthang217-crypto/timgiare-shopee/settings/keys
+
+Chọn Add deploy key và nhập:
+
+- Title: timgiare-armbian
+- Key: dán dòng ssh-ed25519 vừa sao chép.
+- KHÔNG chọn "Allow write access".
+
+Tạo cấu hình SSH trên TV Box. Khối lệnh này chỉ thêm cấu hình nếu chưa có:
+
+touch "$HOME/.ssh/config"
+
+if ! grep -q '^Host github-timgiare$' "$HOME/.ssh/config"; then
+  cat >> "$HOME/.ssh/config" <<'EOF'
+Host github-timgiare
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/timgiare_github
+  IdentitiesOnly yes
+EOF
+fi
+
+chmod 600 "$HOME/.ssh/config"
+
+Kiểm tra kết nối:
+
+ssh -T github-timgiare
+
+Lần đầu SSH sẽ hỏi xác nhận máy chủ. Chỉ nhập yes nếu fingerprint ED25519 hiển
+thị khớp chính xác với fingerprint chính thức hiện tại của GitHub:
+
+SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+
+Luôn đối chiếu lại tại tài liệu chính thức trước khi xác nhận:
+
+https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+
+GitHub có thể báo đã xác thực thành công nhưng không cung cấp shell; đó là kết
+quả bình thường.
+
+Deploy key mặc định chỉ đọc và chỉ có quyền với repository này. Người có quyền
+root trên TV Box vẫn có thể sao chép private key. Nếu TV Box bị mất hoặc cài lại,
+hãy vào Settings > Deploy keys của repository và xóa key timgiare-armbian cũ.
+
+Tài liệu Deploy key:
+
+https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys
+
+Tải dự án. Nếu thư mục đã tồn tại từ lúc repo còn public, lệnh dưới đây sẽ đổi
+remote sang Deploy key private rồi mới cập nhật:
+
+cd "$HOME"
+
+if [ -d timgiare-shopee/.git ]; then
+  cd timgiare-shopee
+  git remote set-url origin \
+    git@github-timgiare:vungocthang217-crypto/timgiare-shopee.git
+  git pull --ff-only
+else
+  git clone \
+    git@github-timgiare:vungocthang217-crypto/timgiare-shopee.git
+  cd timgiare-shopee
+fi
+
+Kiểm tra thiết bị:
+
+sh scripts/check-armbian-device.sh
+
+Không cần cài Java hoặc Maven trên TV Box. Docker sẽ tự build dự án bằng
+Java 17.
+
+
+6. TẠO FILE CẤU HÌNH
+--------------------
+
+cp .env.example .env
+
+Tạo mã SHA-256 cho mật khẩu bot mà không ghi mật khẩu thô vào lịch sử lệnh:
+
+read -rsp 'Nhap mat khau moi cho bot: ' BOT_PASSWORD
+echo
+BOT_HASH="$(printf '%s' "$BOT_PASSWORD" | sha256sum | awk '{print $1}')"
+printf '%s\n' "$BOT_HASH"
+unset BOT_PASSWORD
+
+Sao chép 64 ký tự vừa hiển thị. Sau đó mở file cấu hình:
+
+nano .env
+
+Sửa các dòng sau bằng token/key mới của bạn:
+
+APP_PORT=8080
+TELEGRAM_BOT_TOKEN=TOKEN_MOI_TU_BOTFATHER
+BOT_ACCESS_PASSWORD_SHA256=MA_SHA_256_GOM_64_KY_TU
+BOT_ADMIN_USER_IDS=TELEGRAM_USER_ID_CUA_BAN
+GEMINI_API_KEY=GEMINI_API_KEY_MOI
+GEMINI_MODEL=gemini-3.5-flash
+
+Giữ nguyên các đường dẫn:
+
+BOT_USERS_FILE=/app/data/bot-users.enc
+BOT_MASTER_KEY_FILE=/app/secrets/bot-master.key
+
+Hạn mức mặc định:
+
+SHARED_GEMINI_DAILY_LIMIT=100
+SHARED_GEMINI_MIN_INTERVAL_SECONDS=15
+SHARED_GEMINI_GLOBAL_DAILY_LIMIT=100
+PERSONAL_GEMINI_DAILY_LIMIT=0
+PERSONAL_GEMINI_MIN_INTERVAL_SECONDS=5
+
+Trong Nano:
+
+- Nhấn Ctrl+O rồi Enter để lưu.
+- Nhấn Ctrl+X để thoát.
+
+Bảo vệ file cấu hình:
+
+chmod 600 .env
+unset BOT_HASH
+
+Không chạy "cat .env" và không gửi file này vào chat.
+
+
+7. BUILD VÀ KHỞI ĐỘNG HỆ THỐNG
+------------------------------
+
+sh scripts/deploy-armbian.sh
+
+Script sẽ tự động:
+
+- Kiểm tra cấu hình bắt buộc.
+- Build ứng dụng Java trong Docker.
+- Tạo thư mục data và secrets.
+- Sửa quyền thư mục lưu trữ.
+- Tạo và khởi động container.
+- Đặt chế độ tự khởi động lại khi thiết bị khởi động lại.
+
+Lần build đầu tiên trên S905X có thể mất vài phút.
+
+
+8. KIỂM TRA SAU KHI TRIỂN KHAI
+-----------------------------
+
+docker compose ps
+
+Container timgiare phải có trạng thái Up.
+
+Kiểm tra web:
+
+curl -fsS http://127.0.0.1:8080/api/health
+
+Kết quả đúng:
+
+{"status":"ok"}
+
+Kiểm tra Telegram bot:
+
+curl -fsS http://127.0.0.1:8080/api/telegram/status
+
+Các trạng thái quan trọng nên là:
+
+"enabled": true
+"running": true
+"publicMode": true
+"authRequired": true
+"userStoreReady": true
+"clockSynchronized": true
+"lastError": ""
+
+Nếu có Gemini API dùng chung thì "geminiConfigured" nên là true. Nếu không có
+Gemini API dùng chung, bot vẫn có thể chạy và người dùng vẫn có thể nhập API
+riêng.
+
+Xem 100 dòng log gần nhất:
+
+docker compose logs --tail=100 timgiare
+
+Theo dõi log trực tiếp:
+
+docker compose logs -f --tail=100 timgiare
+
+Nhấn Ctrl+C để ngừng xem log. Container vẫn tiếp tục chạy.
+
+
+9. MỞ WEB TỪ MÁY TÍNH HOẶC ĐIỆN THOẠI
+-------------------------------------
+
+Lấy IP TV Box:
+
+hostname -I
+
+Mở trình duyệt và truy cập:
+
+http://IP_CUA_TV_BOX:8080
+
+Ví dụ:
+
+http://192.168.1.50:8080
+
+Telegram bot sử dụng long polling nên không cần mở hoặc chuyển tiếp cổng 8080
+trên router.
+
+
+10. ĐƯA WEBSITE ONLINE NHANH BẰNG CLOUDFLARE QUICK TUNNEL
+--------------------------------------------------------
+
+Cách này không cần Google Cloud, không cần IP tĩnh, không mở cổng router và chưa
+cần mua tên miền. Chỉ thực hiện sau khi mục kiểm tra health đã thành công.
+
+Tại thư mục dự án, chạy:
+
+cd "$HOME/timgiare-shopee"
+
+APP_PORT="$(sed -n 's/^APP_PORT=//p' .env | tail -1 | tr -d '\r')"
+APP_PORT="${APP_PORT:-8080}"
+
+docker run -d \
+  --name timgiare-tunnel \
+  --restart unless-stopped \
+  --network host \
+  cloudflare/cloudflared:latest \
+  tunnel --no-autoupdate --url "http://127.0.0.1:$APP_PORT"
+
+Image cloudflare/cloudflared chính thức có bản linux/arm64 phù hợp với Armbian
+64-bit trên S905X.
+
+Xem đường dẫn HTTPS công khai:
+
+docker logs -f timgiare-tunnel
+
+Trong log sẽ xuất hiện đường dẫn dạng:
+
+https://ten-ngau-nhien.trycloudflare.com
+
+Nhấn Ctrl+C chỉ ngừng xem log; tunnel vẫn tiếp tục chạy. Lấy lại đường dẫn bằng:
+
+docker logs timgiare-tunnel 2>&1 | \
+  grep -oE 'https://[-a-z0-9]+\.trycloudflare\.com' | \
+  tail -1
+
+Kiểm tra tunnel:
+
+docker ps --filter name=timgiare-tunnel
+docker logs --tail=100 timgiare-tunnel
+
+Lệnh trên tự đọc APP_PORT từ file .env; nếu không tìm thấy sẽ dùng cổng 8080.
+
+Quick Tunnel chỉ nên dùng để thử nghiệm:
+
+- Đường dẫn ngẫu nhiên có thể đổi khi tunnel được tạo hoặc khởi động lại.
+- Cloudflare không bảo đảm uptime cho Quick Tunnel.
+- Giới hạn tối đa 200 request đang xử lý đồng thời và không hỗ trợ SSE.
+- Bất kỳ ai có đường dẫn đều có thể mở website.
+- Quick Tunnel không cấp quyền truy cập repository hoặc mã nguồn backend. Tuy
+  nhiên, HTML/CSS/JavaScript và mọi dữ liệu HTTP mà server trả về vẫn công khai
+  cho người có đường dẫn.
+
+Muốn đường dẫn cố định lâu dài cần tạo Cloudflare account, dùng tunnel được quản
+lý và gắn một tên miền hợp lệ như .shop hoặc .com. Tên timgiare.shope chỉ phù
+hợp làm tên nội bộ, không phải tên miền Internet công khai.
+
+Tài liệu:
+
+https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/
+https://hub.docker.com/r/cloudflare/cloudflared/tags
+
+
+11. TEST TELEGRAM BOT
+---------------------
+
+Mở bot Telegram và gửi:
+
+/start
+
+Nhập mật khẩu. Sau đó thử:
+
+/skill
+
+Tìm sản phẩm:
+
+/tim_gia_re chuột không dây
+
+Nếu bot không phản hồi:
+
+docker compose logs --tail=200 timgiare
+curl -fsS http://127.0.0.1:8080/api/telegram/status
+
+
+12. CẬP NHẬT PHIÊN BẢN MỚI TỪ GITHUB PRIVATE
+------------------------------------
+
+cd "$HOME/timgiare-shopee"
+git status --short
+git pull --ff-only
+sh scripts/deploy-armbian.sh
+
+Kiểm tra lại:
+
+curl -fsS http://127.0.0.1:8080/api/health
+curl -fsS http://127.0.0.1:8080/api/telegram/status
+docker compose logs --tail=100 timgiare
+
+Nếu git pull báo có thay đổi cục bộ, không dùng git reset --hard khi chưa sao
+lưu phần thay đổi đó.
+
+
+13. SAO LƯU TRƯỚC KHI CẬP NHẬT
+-----------------------------
+
+cd "$HOME/timgiare-shopee"
+
+BACKUP="$HOME/timgiare-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+
+docker compose stop timgiare
+sudo tar -czf "$BACKUP" .env data secrets
+sudo chown "$USER:$USER" "$BACKUP"
+chmod 600 "$BACKUP"
+docker compose start timgiare
+
+echo "Da sao luu tai: $BACKUP"
+
+Luôn sao lưu data và secrets cùng nhau. Dữ liệu người dùng trong data được mã
+hóa bằng khóa nằm trong secrets; mất hoặc ghép sai khóa sẽ không đọc được dữ
+liệu cũ.
+
+
+14. CÁC LỆNH QUẢN LÝ THƯỜNG DÙNG
+--------------------------------
+
+Xem trạng thái:
+
+docker compose ps
+
+Khởi động lại bot:
+
+docker compose restart timgiare
+
+Dừng bot:
+
+docker compose stop timgiare
+
+Chạy lại bot:
+
+docker compose up -d
+
+Xem log:
+
+docker compose logs --tail=100 timgiare
+
+Xem tunnel:
+
+docker ps --filter name=timgiare-tunnel
+docker logs --tail=100 timgiare-tunnel
+
+Khởi động lại tunnel:
+
+docker restart timgiare-tunnel
+
+
+15. LỖI THƯỜNG GẶP
+------------------
+
+A. Lỗi quyền Docker:
+
+permission denied while trying to connect to Docker
+
+Khắc phục:
+
+newgrp docker
+
+Nếu vẫn lỗi, đăng xuất SSH rồi đăng nhập lại.
+
+
+B. Cổng 8080 đã được sử dụng:
+
+sudo ss -ltnp | grep ':8080'
+
+Mở file cấu hình:
+
+nano .env
+
+Đổi thành:
+
+APP_PORT=8081
+
+Sau đó triển khai lại:
+
+sh scripts/deploy-armbian.sh
+
+Địa chỉ web mới:
+
+http://IP_CUA_TV_BOX:8081
+
+
+C. Build báo Killed hoặc hết bộ nhớ:
+
+free -h
+dmesg | tail -50
+
+TV Box nên chạy hệ điều hành 64-bit, có tối thiểu khoảng 1 GB RAM và đủ dung
+lượng trống để build Docker.
+
+
+D. Bot Telegram không chạy:
+
+timedatectl status
+curl -fsS http://127.0.0.1:8080/api/telegram/status
+docker compose logs --tail=200 timgiare
+
+Kiểm tra lại Telegram token, kết nối Internet và trạng thái đồng bộ thời gian.
+
+
+E. Báo exec format error:
+
+Kiểm tra:
+
+uname -m
+
+Thiết bị phải sử dụng userland 64-bit aarch64/arm64. Chip S905X có thể hỗ trợ
+64-bit nhưng hệ điều hành được cài vẫn có thể là bản 32-bit.
+
+
+F. Tunnel không hiện đường dẫn trycloudflare.com:
+
+docker ps -a --filter name=timgiare-tunnel
+docker logs --tail=200 timgiare-tunnel
+curl -fsS http://127.0.0.1:8080/api/health
+
+Nếu container tunnel đã lỗi hoặc cấu hình sai và cần tạo lại:
+
+docker rm -f timgiare-tunnel
+
+Sau đó chạy lại đầy đủ lệnh docker run tại mục 10. Việc tạo lại tunnel có thể
+tạo ra một đường dẫn trycloudflare.com mới.
+
+
+KẾT THÚC HƯỚNG DẪN
+===================
