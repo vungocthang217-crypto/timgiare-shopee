@@ -1,0 +1,12 @@
+.git
+.agents
+.codex
+.env
+data
+secrets
+out
+server.log
+server-error.log
+*.zip
+*.tar
+*.tar.gz

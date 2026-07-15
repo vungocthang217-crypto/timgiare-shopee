@@ -1,0 +1,14 @@
+# Bí mật cục bộ
+.env
+
+# Dữ liệu và kết quả build/chạy
+data/
+secrets/
+out/
+server.log
+server-error.log
+
+# Gói xuất cục bộ
+dist/*.tar
+dist/*.tar.gz
+dist/*.zip

@@ -1,0 +1,33 @@
+services:
+  timgiare:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: timgiare-shopee:1.1.0
+    container_name: timgiare-shopee
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      BOT_ACCESS_PASSWORD_SHA256: "${BOT_ACCESS_PASSWORD_SHA256:-}"
+      BOT_ADMIN_USER_IDS: "${BOT_ADMIN_USER_IDS:-}"
+      BOT_USERS_FILE: "${BOT_USERS_FILE:-/app/data/bot-users.enc}"
+      BOT_MASTER_KEY_FILE: "${BOT_MASTER_KEY_FILE:-/app/secrets/bot-master.key}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash}"
+      SHARED_GEMINI_DAILY_LIMIT: "${SHARED_GEMINI_DAILY_LIMIT:-100}"
+      SHARED_GEMINI_MIN_INTERVAL_SECONDS: "${SHARED_GEMINI_MIN_INTERVAL_SECONDS:-15}"
+      PERSONAL_GEMINI_DAILY_LIMIT: "${PERSONAL_GEMINI_DAILY_LIMIT:-0}"
+      PERSONAL_GEMINI_MIN_INTERVAL_SECONDS: "${PERSONAL_GEMINI_MIN_INTERVAL_SECONDS:-5}"
+      SHARED_GEMINI_GLOBAL_DAILY_LIMIT: "${SHARED_GEMINI_GLOBAL_DAILY_LIMIT:-100}"
+    volumes:
+      - ./data:/app/data
+      - ./secrets:/app/secrets
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 384M

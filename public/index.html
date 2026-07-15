@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="So sánh giá sản phẩm Shopee và tìm lựa chọn có tổng chi phí thấp nhất.">
+  <title>timgiare.shope — So sánh giá Shopee</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=DM+Serif+Display&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=6">
+</head>
+<body>
+  <header class="nav shell">
+    <a class="brand" href="/" aria-label="timgiare.shope - trang chủ">
+      <span class="brand-mark">T</span>
+      <span>timgiare.shope</span>
+    </a>
+    <div class="nav-tools">
+      <div class="nav-status"><span></span> Bản thử nghiệm Shopee</div>
+      <div class="affiliate-settings connected">Affiliate: 17331370024</div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero shell">
+      <div class="hero-copy">
+        <p class="eyebrow">MUA ĐÚNG GIÁ · ĐỠ MẤT CÔNG</p>
+        <h1>Một lần tìm.<br><em>Giá tốt hiện ra.</em></h1>
+        <p class="lede">So sánh giá bán, phí vận chuyển và ưu đãi để tìm lựa chọn tiết kiệm nhất trên Shopee.</p>
+      </div>
+
+      <form id="search-form" class="search-panel">
+        <label for="search-input">Bạn đang muốn mua gì?</label>
+        <div class="search-row">
+          <span class="search-icon" aria-hidden="true">⌕</span>
+          <input id="search-input" name="q" minlength="2" autocomplete="off" placeholder="Ví dụ: tai nghe bluetooth" value="tai nghe bluetooth">
+          <button type="submit">So sánh giá <span>→</span></button>
+        </div>
+        <p class="search-hint">Thử tìm: tai nghe, sạc dự phòng, chuột không dây</p>
+      </form>
+    </section>
+
+    <section class="link-maker shell">
+      <div class="link-maker-copy">
+        <p class="eyebrow">CÔNG CỤ AFFILIATE</p>
+        <h2>Biến link sản phẩm thành<br>link nhận hoa hồng.</h2>
+        <p>Dán link sản phẩm thật từ Shopee. Backend sẽ tạo link mới với Affiliate ID 17331370024 và Sub ID riêng cho lượt chia sẻ.</p>
+      </div>
+      <form id="link-maker-form" class="link-maker-panel">
+        <label for="product-link-input">Link sản phẩm Shopee</label>
+        <div class="link-input-row">
+          <input id="product-link-input" type="url" placeholder="https://shopee.vn/..." autocomplete="off" required>
+          <button type="submit">Tạo link</button>
+        </div>
+        <div id="affiliate-output-wrap" class="affiliate-output-wrap hidden">
+          <label for="affiliate-output">Link Affiliate đã gắn hoa hồng của bạn</label>
+          <textarea id="affiliate-output" rows="3" readonly></textarea>
+          <div class="output-actions">
+            <button id="copy-affiliate-link" class="button-primary" type="button">Sao chép link</button>
+            <a id="open-affiliate-link" href="#" target="_blank" rel="noopener noreferrer">Mở thử link ↗</a>
+            <a href="https://affiliate.shopee.vn/offer/custom_link" target="_blank" rel="noopener noreferrer">Rút gọn chính thức tại Shopee ↗</a>
+          </div>
+          <p class="official-short-note">Muốn link dạng <b>s.shopee.vn/3g24ZYB1Al</b>, sao chép link phía trên rồi dán vào Custom Link của Shopee.</p>
+        </div>
+        <p id="link-maker-message" class="link-maker-message" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section id="results-section" class="results shell" aria-live="polite">
+      <div class="results-heading">
+        <div>
+          <p class="eyebrow">KẾT QUẢ SO SÁNH</p>
+          <h2 id="result-title">Giá tốt cho bạn</h2>
+        </div>
+        <div class="result-actions">
+          <div class="sort-label">Đã xếp theo <strong>tổng giá thấp nhất</strong></div>
+          <a id="shopee-search-link" class="shopee-search" href="https://shopee.vn" target="_blank" rel="noopener noreferrer">Xem kết quả thật trên Shopee ↗</a>
+        </div>
+      </div>
+      <div id="notice" class="notice">Dữ liệu hiện tại là dữ liệu demo. Giá thực tế sẽ được kết nối ở giai đoạn tích hợp Shopee.</div>
+      <div id="recent-searches" class="recent-searches hidden"><span>Tìm gần đây:</span></div>
+      <div id="loading" class="loading hidden">Đang rà giá tốt nhất…</div>
+      <div id="error" class="error hidden"></div>
+      <div id="products" class="product-grid"></div>
+    </section>
+  </main>
+
+  <footer class="shell">
+    <p>timgiare.shope không bán hàng. Giá cuối cùng được xác nhận tại Shopee.</p>
+    <p>Giai đoạn tiếp theo: lịch sử giá · tài khoản · Shopee Affiliate</p>
+  </footer>
+
+  <script src="/app.js?v=6" defer></script>
+</body>
+</html>

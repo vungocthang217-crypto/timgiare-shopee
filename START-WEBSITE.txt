@@ -1,0 +1,8 @@
+HUONG DAN MO WEBSITE
+
+1. Nhan dup chuot vao file run.bat.
+2. Giu nguyen cua so mau den, khong dong no.
+3. Trinh duyet se tu mo http://127.0.0.1:8080.
+4. Muon tat website: quay lai cua so mau den va nhan Ctrl+C.
+
+Neu Windows hien canh bao, chon More info -> Run anyway.
