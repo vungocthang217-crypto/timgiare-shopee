@@ -43,7 +43,8 @@ function validShopeeUrl(value) {
   try {
     const url = new URL(value);
     const host = url.hostname.toLowerCase();
-    return url.protocol === 'https:' && (host === 'shopee.vn' || host.endsWith('.shopee.vn') || host === 'shope.ee');
+    return url.protocol === 'https:' && (host === 'shopee.vn' || host.endsWith('.shopee.vn')
+      || host === 'shope.ee' || host === 'vn.shp.ee');
   } catch {
     return false;
   }
@@ -150,15 +151,22 @@ linkMakerForm.addEventListener('submit', async event => {
   affiliateOutputWrap.classList.add('hidden');
   linkMakerMessage.textContent = 'Đang tạo link hoa hồng…';
   try {
-    const response = await fetch(`/api/affiliate-link?url=${encodeURIComponent(productUrl)}`);
+    const response = await fetch('/api/affiliate-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: productUrl })
+    });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.message || 'Không thể tạo link Affiliate.');
-    affiliateOutput.value = payload.affiliateUrl;
-    openAffiliateLink.href = payload.affiliateUrl;
+    const shareUrl = payload.shortUrl || payload.affiliateUrl;
+    affiliateOutput.value = shareUrl;
+    openAffiliateLink.href = shareUrl;
     affiliateOutputWrap.classList.remove('hidden');
-    linkMakerMessage.textContent = payload.alreadyAffiliate
-      ? `Link này đã có Affiliate ID ${payload.affiliateId}.`
-      : `Đã gắn Affiliate ID ${payload.affiliateId} · Sub ID ${payload.subId}. Link này có thể dùng trực tiếp.`;
+    linkMakerMessage.textContent = payload.shortUrl
+      ? `Đã tạo link rút gọn chính thức từ Shopee Open API · Sub ID ${payload.subId}.`
+      : payload.alreadyAffiliate
+        ? `Link này đã có Affiliate ID ${payload.affiliateId}. Chưa tạo được mã ngắn nên giữ nguyên link hợp lệ.`
+        : `Đã gắn Affiliate ID ${payload.affiliateId} · Sub ID ${payload.subId}. Đây là link đầy đủ; link ngắn sẽ tự xuất hiện sau khi Open API được cấp quyền.`;
   } catch (error) {
     linkMakerMessage.textContent = error.message;
   }

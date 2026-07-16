@@ -31,6 +31,21 @@ if ! grep -Eq '^GEMINI_API_KEY=[^[:space:]]+' .env; then
   echo "Nguoi dung van co the chon API rieng sau khi dang nhap."
 fi
 
+SHOPEE_APP_CONFIGURED=0
+SHOPEE_KEY_CONFIGURED=0
+if grep -Eq '^SHOPEE_AFFILIATE_APP_ID=[^[:space:]]+' .env; then
+  SHOPEE_APP_CONFIGURED=1
+fi
+if grep -Eq '^SHOPEE_AFFILIATE_API_KEY=[^[:space:]]+' .env; then
+  SHOPEE_KEY_CONFIGURED=1
+fi
+if [ "$SHOPEE_APP_CONFIGURED" -ne "$SHOPEE_KEY_CONFIGURED" ]; then
+  echo "Canh bao: Shopee Open API can dien dong thoi AppID va API key."
+  echo "Ung dung se tam dung link an_redir cho den khi cau hinh du."
+elif [ "$SHOPEE_APP_CONFIGURED" -eq 0 ]; then
+  echo "Thong tin: Shopee Open API chua duoc cap/cau hinh; dang dung link an_redir."
+fi
+
 chmod 600 .env
 mkdir -p data secrets
 

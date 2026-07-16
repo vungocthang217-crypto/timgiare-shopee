@@ -281,6 +281,17 @@ BOT_ACCESS_PASSWORD_SHA256=MA_SHA_256_GOM_64_KY_TU
 BOT_ADMIN_USER_IDS=TELEGRAM_USER_ID_CUA_BAN
 GEMINI_API_KEY=GEMINI_API_KEY_MOI
 GEMINI_MODEL=gemini-3.5-flash
+SHOPEE_AFFILIATE_APP_ID=
+SHOPEE_AFFILIATE_API_KEY=
+SHOPEE_AFFILIATE_API_URL=https://open-api.affiliate.shopee.vn/graphql
+
+Chỉ điền hai dòng Shopee sau khi trang "API của tôi" thực sự hiện AppID và
+API key. Nếu vẫn hiện "--" như ảnh thì để trống; web và bot vẫn tạo link
+Affiliate đầy đủ dạng s.shopee.vn/an_redir. Xem được trang tài liệu API không
+có nghĩa là tài khoản đã được cấp quyền.
+
+AppID Open API không được tự thay bằng Affiliate ID 17331370024. API key là
+bí mật (tài liệu Shopee còn gọi là Secret), chỉ lưu trong file .env trên TV Box.
 
 Giữ nguyên các đường dẫn:
 
@@ -306,6 +317,16 @@ chmod 600 .env
 unset BOT_HASH
 
 Không chạy "cat .env" và không gửi file này vào chat.
+
+Shopee ký request bằng thời gian Unix theo giây và yêu cầu đồng hồ máy chính
+xác. Lệnh "sudo timedatectl set-ntp true" ở phần trên phải chạy thành công.
+Shopee hiện công bố giới hạn 8000 request/giờ. Ứng dụng không tự thử lại khi
+gặp giới hạn; nó quay về link an_redir để người dùng vẫn có link chia sẻ.
+Web giới hạn thêm 15 lượt/phút cho mỗi IP và 60 lượt/phút cho toàn hệ thống để
+tránh bot tự động chiếm hết hạn mức. Với Cloudflare Tunnel chạy từ chính TV Box,
+ứng dụng chỉ đọc CF-Connecting-IP khi kết nối trực tiếp là loopback, nhờ vậy mỗi
+khách vẫn có hạn mức riêng và người ngoài không thể tự giả header. Người dùng
+bình thường chỉ cần chờ một phút nếu nhận HTTP 429.
 
 
 7. BUILD VÀ KHỞI ĐỘNG HỆ THỐNG
@@ -344,6 +365,10 @@ Kiểm tra Telegram bot:
 
 curl -fsS http://127.0.0.1:8080/api/telegram/status
 
+Kiểm tra trạng thái tạo link Shopee (không lộ AppID/API key):
+
+curl -fsS http://127.0.0.1:8080/api/affiliate/status
+
 Các trạng thái quan trọng nên là:
 
 "enabled": true
@@ -357,6 +382,23 @@ Các trạng thái quan trọng nên là:
 Nếu có Gemini API dùng chung thì "geminiConfigured" nên là true. Nếu không có
 Gemini API dùng chung, bot vẫn có thể chạy và người dùng vẫn có thể nhập API
 riêng.
+
+Nếu Shopee chưa cấp quyền, trạng thái Affiliate sẽ có:
+
+"configured": false
+"mode": "an-redir-fallback"
+
+Khi đã điền đúng AppID/API key và có ít nhất một lần tạo link thành công,
+"configured" là true và "successes" lớn hơn 0. Trường "lastError" cho biết
+lỗi đã rút gọn như 10035 (chưa có quyền), sai chữ ký, lệch giờ hoặc giới hạn.
+
+Trong log khởi động, nếu Shopee đã cấp đủ thông tin sẽ có dòng:
+
+Shopee Affiliate Open API: đã cấu hình; quyền sẽ được xác nhận khi tạo link
+
+Nếu log ghi "chưa có đủ AppID/API key; dùng link an_redir", hãy kiểm tra lại
+quyền tại https://affiliate.shopee.vn/open_api và hai dòng SHOPEE_AFFILIATE_*
+trong .env. Không gửi file .env hoặc API key vào chat để nhờ kiểm tra.
 
 Xem 100 dòng log gần nhất:
 

@@ -8,6 +8,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
@@ -47,6 +48,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -57,6 +59,10 @@ import java.util.regex.Pattern;
 
 public final class App {
     private static final String AFFILIATE_ID = "17331370024";
+    private static final String SHOPEE_AFFILIATE_APP_ID = env("SHOPEE_AFFILIATE_APP_ID", "");
+    private static final String SHOPEE_AFFILIATE_API_KEY = env("SHOPEE_AFFILIATE_API_KEY", "");
+    private static final String SHOPEE_AFFILIATE_API_URL = env(
+            "SHOPEE_AFFILIATE_API_URL", "https://open-api.affiliate.shopee.vn/graphql");
     private static final String TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN", "");
     private static final String TELEGRAM_ALLOWED_CHAT_IDS = env("TELEGRAM_ALLOWED_CHAT_IDS", "");
     private static final byte[] BOT_ACCESS_PASSWORD_DIGEST = loadAccessPasswordDigest();
@@ -80,13 +86,24 @@ public final class App {
             envInt("PERSONAL_GEMINI_MIN_INTERVAL_SECONDS", 5));
     private static final int SHARED_GEMINI_GLOBAL_DAILY_LIMIT = envInt(
             "SHARED_GEMINI_GLOBAL_DAILY_LIMIT", 100);
+    private static final int AFFILIATE_WEB_PER_CLIENT_LIMIT_PER_MINUTE = 15;
+    private static final int AFFILIATE_WEB_GLOBAL_LIMIT_PER_MINUTE = 60;
     private static final Pattern SHOPEE_URL_PATTERN = Pattern.compile(
-            "https://(?:[a-z0-9-]+\\.)*(?:shopee\\.vn|shope\\.ee)(?=[/\\s<>?#]|$)(?:[/\\?#][^\\s<>]*)?",
+            "https://(?:(?:[a-z0-9-]+\\.)*shopee\\.vn|shope\\.ee|vn\\.shp\\.ee)" +
+                    "(?=[/\\s<>?#]|$)(?:[/\\?#][^\\s<>]*)?",
             Pattern.CASE_INSENSITIVE);
     private static final Path PUBLIC_DIR = Path.of("public").toAbsolutePath().normalize();
     private static final ProductSource PRODUCT_SOURCE = new DemoShopeeSource();
+    private static final AffiliateRequestLimiter AFFILIATE_REQUEST_LIMITER =
+            new AffiliateRequestLimiter(AFFILIATE_WEB_PER_CLIENT_LIMIT_PER_MINUTE,
+                    AFFILIATE_WEB_GLOBAL_LIMIT_PER_MINUTE, TimeUnit.MINUTES.toMillis(1),
+                    System::currentTimeMillis);
     private static final GeminiClient GEMINI_CLIENT = new GeminiClient(
             GEMINI_API_KEY, GEMINI_MODEL, GEMINI_API_BASE_URL);
+    private static final ShopeeLinkResolver SHOPEE_LINK_RESOLVER = new ShopeeLinkResolver();
+    private static final ShopeeAffiliateClient SHOPEE_AFFILIATE_CLIENT =
+            new ShopeeAffiliateClient(SHOPEE_AFFILIATE_APP_ID, SHOPEE_AFFILIATE_API_KEY,
+                    SHOPEE_AFFILIATE_API_URL);
     private static final UserStore USER_STORE = new UserStore(BOT_USERS_FILE, BOT_MASTER_KEY_FILE);
     private static final TelegramBot TELEGRAM_BOT = new TelegramBot(
             TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_CHAT_IDS, TELEGRAM_API_BASE_URL,
@@ -102,6 +119,7 @@ public final class App {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/api/search", App::search);
         server.createContext("/api/affiliate-link", App::affiliateLink);
+        server.createContext("/api/affiliate/status", App::affiliateStatus);
         server.createContext("/api/health", exchange -> json(exchange, 200, "{\"status\":\"ok\"}"));
         server.createContext("/api/telegram/status", App::telegramStatus);
         server.createContext("/", App::staticFile);
@@ -125,6 +143,10 @@ public final class App {
         }, "app-shutdown"));
         System.out.printf("timgiare.shope dang chay tai http://localhost:%d%n", port);
         System.out.printf("Telegram bot: %s%n", TELEGRAM_BOT.isEnabled() ? "đã bật" : "chưa cấu hình token");
+        System.out.printf("Shopee Affiliate Open API: %s%n",
+                SHOPEE_AFFILIATE_CLIENT.isEnabled()
+                        ? "đã cấu hình; quyền sẽ được xác nhận khi tạo link"
+                        : "chưa có đủ AppID/API key; dùng link an_redir");
     }
 
     private static void search(HttpExchange exchange) throws IOException {
@@ -154,17 +176,56 @@ public final class App {
     }
 
     private static void affiliateLink(HttpExchange exchange) throws IOException {
-        if (!"GET".equals(exchange.getRequestMethod())) {
-            json(exchange, 405, "{\"message\":\"Chi ho tro GET\"}");
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            exchange.getResponseHeaders().set("Allow", "POST");
+            json(exchange, 405, "{\"message\":\"Chỉ hỗ trợ POST JSON\"}");
+            return;
+        }
+        InetAddress directAddress = exchange.getRemoteAddress().getAddress();
+        String clientAddress = affiliateClientId(directAddress,
+                exchange.getRequestHeaders().getFirst("CF-Connecting-IP"));
+        if (!AFFILIATE_REQUEST_LIMITER.allow(clientAddress)) {
+            json(exchange, 429,
+                    "{\"message\":\"Bạn tạo link quá nhanh. Hãy chờ khoảng một phút rồi thử lại\"}");
             return;
         }
 
-        String originalUrl = queryParams(exchange).getOrDefault("url", "").trim();
+        String contentType = valueOrEmpty(exchange.getRequestHeaders().getFirst("Content-Type"))
+                .toLowerCase(Locale.ROOT);
+        if (!contentType.startsWith("application/json")) {
+            json(exchange, 415, "{\"message\":\"Content-Type phải là application/json\"}");
+            return;
+        }
+        byte[] requestBytes = exchange.getRequestBody().readNBytes(16_385);
+        if (requestBytes.length > 16_384) {
+            json(exchange, 413, "{\"message\":\"Dữ liệu yêu cầu quá lớn\"}");
+            return;
+        }
+        String originalUrl;
+        try {
+            Object parsed = MiniJson.parse(new String(requestBytes, StandardCharsets.UTF_8));
+            if (!(parsed instanceof Map<?, ?> body) || !(body.get("url") instanceof String url)) {
+                throw new IllegalArgumentException("Thiếu trường url");
+            }
+            originalUrl = url.trim();
+        } catch (IllegalArgumentException exception) {
+            json(exchange, 400, "{\"message\":\"JSON không hợp lệ hoặc thiếu trường url\"}");
+            return;
+        }
         try {
             json(exchange, 200, generateAffiliateLink(originalUrl, "web").toJson());
         } catch (IllegalArgumentException exception) {
             json(exchange, 422, "{\"message\":\"" + escape(exception.getMessage()) + "\"}");
         }
+    }
+
+    private static void affiliateStatus(HttpExchange exchange) throws IOException {
+        if (!"GET".equals(exchange.getRequestMethod())) {
+            exchange.getResponseHeaders().set("Allow", "GET");
+            json(exchange, 405, "{\"message\":\"Chỉ hỗ trợ GET\"}");
+            return;
+        }
+        json(exchange, 200, SHOPEE_AFFILIATE_CLIENT.statusJson());
     }
 
     private static void telegramStatus(HttpExchange exchange) throws IOException {
@@ -175,16 +236,27 @@ public final class App {
         json(exchange, 200, TELEGRAM_BOT.statusJson());
     }
 
-    private static AffiliateResult generateAffiliateLink(String originalUrl, String channel) {
+    static AffiliateResult generateAffiliateLink(String originalUrl, String channel) {
         if (originalUrl == null || originalUrl.isBlank()) {
             throw new IllegalArgumentException("Hãy dán link sản phẩm Shopee");
         }
+        if (originalUrl.length() > 4_096) {
+            throw new IllegalArgumentException("Link Shopee quá dài");
+        }
 
         URI uri = requireShopeeUrl(originalUrl.trim());
+        if (isOpaqueShopeeShortUrl(uri)) {
+            uri = SHOPEE_LINK_RESOLVER.resolve(uri);
+        }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
         String rawQuery = uri.getRawQuery() == null ? "" : uri.getRawQuery();
         boolean affiliateRedirect = host.equals("s.shopee.vn") && "/an_redir".equals(uri.getPath());
         List<String> affiliateIds = queryValues(rawQuery, "affiliate_id");
+        String cleanDestination;
+        String fallbackAffiliateUrl;
+        String subId;
+        List<String> subIds;
+        boolean alreadyAffiliate = false;
         if (affiliateRedirect) {
             if (affiliateIds.size() != 1) {
                 throw new IllegalArgumentException("Link Affiliate không hợp lệ. Hãy dán link sản phẩm gốc");
@@ -197,31 +269,47 @@ public final class App {
                 throw new IllegalArgumentException("Link Affiliate thiếu link sản phẩm gốc");
             }
             URI destination = requireShopeeUrl(destinations.get(0));
+            if (isOpaqueShopeeShortUrl(destination)) {
+                destination = SHOPEE_LINK_RESOLVER.resolve(destination);
+            }
             String destinationHost = valueOrEmpty(destination.getHost()).toLowerCase(Locale.ROOT);
             if (destinationHost.equals("s.shopee.vn") && "/an_redir".equals(destination.getPath())) {
                 throw new IllegalArgumentException("Link Affiliate bị lồng nhau. Hãy dán link sản phẩm gốc");
             }
-            List<String> subIds = queryValues(rawQuery, "sub_id");
-            String subId = subIds.size() == 1 ? subIds.get(0) : "";
-            return new AffiliateResult(originalUrl, destinations.get(0), originalUrl, subId, true);
+            cleanDestination = stripOldTracking(destination);
+            List<String> existingSubIds = queryValues(rawQuery, "sub_id");
+            subId = existingSubIds.size() == 1 ? existingSubIds.get(0) : "";
+            if (subId.isBlank()) {
+                subIds = buildSubIds(channel);
+                subId = String.join("-", subIds);
+            } else {
+                subIds = List.of(subId);
+            }
+            fallbackAffiliateUrl = originalUrl;
+            alreadyAffiliate = true;
+        } else {
+            cleanDestination = stripOldTracking(uri);
+            subIds = buildSubIds(channel);
+            subId = String.join("-", subIds);
+            String encodedDestination = encode(cleanDestination);
+            fallbackAffiliateUrl = "https://s.shopee.vn/an_redir?origin_link=" + encodedDestination
+                    + "&affiliate_id=" + AFFILIATE_ID + "&sub_id=" + encode(subId);
         }
 
-        String cleanDestination = stripOldTracking(uri);
-        String subId = buildSubId(channel);
-        String encodedDestination = encode(cleanDestination);
-        String generatedUrl = "https://s.shopee.vn/an_redir?origin_link=" + encodedDestination
-                + "&affiliate_id=" + AFFILIATE_ID + "&sub_id=" + encode(subId);
-        return new AffiliateResult(originalUrl, cleanDestination, generatedUrl, subId, false);
+        String shortUrl = SHOPEE_AFFILIATE_CLIENT.tryGenerateShortLink(cleanDestination, subIds);
+        String shareUrl = shortUrl == null ? fallbackAffiliateUrl : shortUrl;
+        return new AffiliateResult(originalUrl, cleanDestination, shareUrl, shortUrl, subId,
+                alreadyAffiliate);
     }
 
-    private static String buildSubId(String channel) {
+    private static List<String> buildSubIds(String channel) {
         String clickId = UUID.randomUUID().toString().substring(0, 8);
-        String source = switch (channel) {
-            case "telegram" -> "telegram-bot";
-            case "telegram-similar-cheapest" -> "telegram-giare";
-            default -> "web-compare";
+        return switch (channel) {
+            case "telegram" -> List.of("timgiare", clickId, "telegram", "bot", "v1");
+            case "telegram-similar-cheapest" ->
+                    List.of("timgiare", clickId, "telegram", "giare", "v1");
+            default -> List.of("timgiare", clickId, "web", "compare", "v1");
         };
-        return "timgiare-" + clickId + "-" + source + "-v1";
     }
 
     private static String stripOldTracking(URI uri) {
@@ -256,13 +344,64 @@ public final class App {
     }
 
     private static URI requireShopeeUrl(String value) {
-        URI uri = URI.create(value);
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("Link Shopee không hợp lệ");
+        }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-        boolean shopeeHost = host.equals("shopee.vn") || host.endsWith(".shopee.vn") || host.equals("shope.ee");
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || !shopeeHost) {
+        boolean shopeeHost = host.equals("shopee.vn") || host.endsWith(".shopee.vn")
+                || host.equals("shope.ee") || host.equals("vn.shp.ee");
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || !shopeeHost
+                || uri.getRawUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) {
             throw new IllegalArgumentException("Link phải bắt đầu bằng https:// và thuộc Shopee");
         }
         return uri;
+    }
+
+    private static boolean isOpaqueShopeeShortUrl(URI uri) {
+        String host = valueOrEmpty(uri.getHost()).toLowerCase(Locale.ROOT);
+        if (host.equals("shope.ee") || host.equals("vn.shp.ee")) return true;
+        return host.equals("s.shopee.vn") && !"/an_redir".equals(uri.getPath());
+    }
+
+    static String affiliateClientId(InetAddress directAddress, String cloudflareAddress) {
+        String direct = directAddress == null ? "unknown" : directAddress.getHostAddress();
+        if (directAddress == null || !directAddress.isLoopbackAddress()) {
+            return "direct:" + direct;
+        }
+        String forwarded = normalizeIpLiteral(cloudflareAddress);
+        return forwarded.isBlank() ? "direct:" + direct : "cloudflare:" + forwarded;
+    }
+
+    private static String normalizeIpLiteral(String value) {
+        String candidate = value == null ? "" : value.trim();
+        if (candidate.isBlank() || candidate.length() > 45) return "";
+        if (candidate.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){3}")) {
+            String[] parts = candidate.split("\\.");
+            StringBuilder normalized = new StringBuilder();
+            for (String part : parts) {
+                int octet;
+                try {
+                    octet = Integer.parseInt(part);
+                } catch (NumberFormatException exception) {
+                    return "";
+                }
+                if (octet < 0 || octet > 255) return "";
+                if (!normalized.isEmpty()) normalized.append('.');
+                normalized.append(octet);
+            }
+            return normalized.toString();
+        }
+        if (!candidate.contains(":") || !candidate.matches("[0-9A-Fa-f:.]+")) return "";
+        try {
+            InetAddress parsed = InetAddress.getByName(candidate);
+            if (parsed.getAddress().length != 16) return "";
+            return parsed.getHostAddress().split("%", 2)[0].toLowerCase(Locale.ROOT);
+        } catch (IOException exception) {
+            return "";
+        }
     }
 
     private static Map<String, String> queryParams(HttpExchange exchange) {
@@ -404,6 +543,20 @@ public final class App {
         return json.append('"').toString();
     }
 
+    private static String sha256Hex(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte item : digest) {
+                hex.append(String.format(Locale.ROOT, "%02x", item & 0xff));
+            }
+            return hex.toString();
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException("JVM không hỗ trợ SHA-256", exception);
+        }
+    }
+
     private static String trimTrailingPunctuation(String url) {
         String trimmed = url;
         while (!trimmed.isEmpty()) {
@@ -415,17 +568,476 @@ public final class App {
     }
 
     record AffiliateResult(String originalUrl, String destinationUrl, String affiliateUrl,
-                           String subId, boolean alreadyAffiliate) {
+                           String shortUrl, String subId, boolean alreadyAffiliate) {
         String toJson() {
             return "{" +
                     "\"originalUrl\":\"" + escape(originalUrl) + "\"," +
                     "\"destinationUrl\":\"" + escape(destinationUrl) + "\"," +
                     "\"affiliateUrl\":\"" + escape(affiliateUrl) + "\"," +
-                    "\"shortUrl\":null," +
+                    "\"shortUrl\":" + (shortUrl == null ? "null" : jsonString(shortUrl)) + "," +
                     "\"affiliateId\":\"" + AFFILIATE_ID + "\"," +
                     "\"subId\":\"" + escape(subId) + "\"," +
                     "\"alreadyAffiliate\":" + alreadyAffiliate +
                     "}";
+        }
+    }
+
+    static final class ShopeeAffiliateClient {
+        private static final URI DEFAULT_ENDPOINT =
+                URI.create("https://open-api.affiliate.shopee.vn/graphql");
+        private static final long MIN_REQUEST_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+        private static final int MAX_CONCURRENT_REQUESTS = 1;
+
+        private final String appId;
+        private final String apiKey;
+        private final URI endpoint;
+        private final HttpClient httpClient;
+        private final LongSupplier epochSeconds;
+        private final String configurationError;
+        private final Semaphore requestSlots = new Semaphore(MAX_CONCURRENT_REQUESTS);
+        private final Object rateLock = new Object();
+        private final AtomicLong requests = new AtomicLong();
+        private final AtomicLong successes = new AtomicLong();
+        private long nextRequestAtNanos;
+        private volatile String lastError = "";
+        private volatile long lastErrorAt;
+        private volatile long lastSuccessAt;
+
+        ShopeeAffiliateClient(String appId, String apiKey, String apiUrl) {
+            this(appId, apiKey, apiUrl, HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(5))
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .build(), () -> Instant.now().getEpochSecond());
+        }
+
+        ShopeeAffiliateClient(String appId, String apiKey, String apiUrl,
+                              HttpClient httpClient, LongSupplier epochSeconds) {
+            this.appId = appId == null ? "" : appId.trim();
+            this.apiKey = apiKey == null ? "" : apiKey.trim();
+            this.httpClient = httpClient;
+            this.epochSeconds = epochSeconds;
+
+            URI selectedEndpoint = DEFAULT_ENDPOINT;
+            String problem = "";
+            try {
+                selectedEndpoint = parseEndpoint(apiUrl);
+                boolean onlyOneCredential = this.appId.isBlank() != this.apiKey.isBlank();
+                if (onlyOneCredential) {
+                    throw new IllegalArgumentException("Thiếu AppID hoặc API key Shopee Affiliate");
+                }
+                if (!this.appId.isBlank() && !this.appId.matches("[A-Za-z0-9._-]{1,128}")) {
+                    throw new IllegalArgumentException("SHOPEE_AFFILIATE_APP_ID không hợp lệ");
+                }
+            } catch (IllegalArgumentException exception) {
+                problem = exception.getMessage();
+            }
+            this.endpoint = selectedEndpoint;
+            this.configurationError = problem;
+        }
+
+        boolean isEnabled() {
+            return !appId.isBlank() && !apiKey.isBlank() && configurationError.isBlank();
+        }
+
+        String lastError() {
+            return configurationError.isBlank() ? lastError : configurationError;
+        }
+
+        String statusJson() {
+            return "{" +
+                    "\"configured\":" + isEnabled() + "," +
+                    "\"mode\":\"" + (isEnabled() ? "shopee-open-api" : "an-redir-fallback") + "\"," +
+                    "\"requests\":" + requests.get() + "," +
+                    "\"successes\":" + successes.get() + "," +
+                    "\"hasSucceeded\":" + (successes.get() > 0) + "," +
+                    "\"lastSuccessAt\":" + lastSuccessAt + "," +
+                    "\"lastErrorAt\":" + lastErrorAt + "," +
+                    "\"lastError\":" + jsonString(lastError()) + "," +
+                    "\"localMaxRequestsPerHour\":7200," +
+                    "\"maxConcurrentRequests\":" + MAX_CONCURRENT_REQUESTS +
+                    ",\"webPerClientRequestsPerMinute\":"
+                    + AFFILIATE_WEB_PER_CLIENT_LIMIT_PER_MINUTE +
+                    ",\"webGlobalRequestsPerMinute\":"
+                    + AFFILIATE_WEB_GLOBAL_LIMIT_PER_MINUTE +
+                    "}";
+        }
+
+        String tryGenerateShortLink(String originUrl, List<String> subIds) {
+            if (!isEnabled()) return null;
+            if (!requestSlots.tryAcquire()) {
+                setLastError("Đang có quá nhiều yêu cầu tạo link ngắn; đã dùng link đầy đủ");
+                return null;
+            }
+            try {
+                synchronized (rateLock) {
+                    long now = System.nanoTime();
+                    if (now < nextRequestAtNanos) {
+                        setLastError("Giới hạn tốc độ nội bộ; đã dùng link đầy đủ");
+                        return null;
+                    }
+                    nextRequestAtNanos = now + MIN_REQUEST_INTERVAL_NANOS;
+                }
+                requests.incrementAndGet();
+                String shortLink = generateShortLink(originUrl, subIds);
+                lastError = "";
+                lastErrorAt = 0;
+                lastSuccessAt = System.currentTimeMillis();
+                successes.incrementAndGet();
+                return shortLink;
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                setLastError("Yêu cầu tạo link ngắn bị gián đoạn");
+                return null;
+            } catch (IOException | ShopeeAffiliateException | IllegalArgumentException exception) {
+                setLastError(safeError(exception));
+                return null;
+            } finally {
+                requestSlots.release();
+            }
+        }
+
+        String generateShortLink(String originUrl, List<String> subIds)
+                throws IOException, InterruptedException, ShopeeAffiliateException {
+            if (!isEnabled()) {
+                throw new ShopeeAffiliateException(0,
+                        lastError().isBlank() ? "Shopee Affiliate Open API chưa được cấu hình" : lastError());
+            }
+            URI destination = requireShopeeUrl(originUrl);
+            if (originUrl.length() > 4_096) {
+                throw new IllegalArgumentException("Link Shopee quá dài");
+            }
+            List<String> normalizedSubIds = normalizeSubIds(subIds);
+            String query = buildShortLinkMutation(destination.toString(), normalizedSubIds);
+            String payload = "{\"query\":" + jsonString(query) + "}";
+            long timestamp = epochSeconds.getAsLong();
+            if (timestamp <= 0) {
+                throw new IllegalArgumentException("Đồng hồ hệ thống không hợp lệ");
+            }
+            String signature = sha256Hex(appId + timestamp + payload + apiKey);
+            String authorization = "SHA256 Credential=" + appId + ", Timestamp=" + timestamp
+                    + ", Signature=" + signature;
+            HttpRequest request = HttpRequest.newBuilder(endpoint)
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", authorization)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            Map<String, Object> responseBody;
+            try {
+                responseBody = asObject(MiniJson.parse(response.body()));
+            } catch (IllegalArgumentException exception) {
+                throw new ShopeeAffiliateException(response.statusCode(),
+                        "Shopee Open API trả về JSON không hợp lệ");
+            }
+            if (responseBody == null) {
+                throw new ShopeeAffiliateException(response.statusCode(),
+                        "Shopee Open API trả về JSON không hợp lệ");
+            }
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new ShopeeAffiliateException(response.statusCode(),
+                        "Shopee Open API HTTP " + response.statusCode());
+            }
+            Object errors = responseBody.get("errors");
+            if (errors instanceof List<?> errorList && !errorList.isEmpty()) {
+                throw new ShopeeAffiliateException(200, graphQlErrorMessage(errorList.get(0)));
+            }
+            Map<String, Object> data = asObject(responseBody.get("data"));
+            Map<String, Object> generated = data == null
+                    ? null : asObject(data.get("generateShortLink"));
+            String shortLink = generated == null ? null : asString(generated.get("shortLink"));
+            return requireOfficialShortLink(shortLink);
+        }
+
+        private static List<String> normalizeSubIds(List<String> subIds) {
+            if (subIds == null || subIds.isEmpty() || subIds.size() > 5) {
+                throw new IllegalArgumentException("Shopee cho phép từ 1 đến 5 Sub ID");
+            }
+            List<String> normalized = new ArrayList<>(subIds.size());
+            for (String item : subIds) {
+                String value = item == null ? "" : item.strip();
+                if (value.isBlank() || value.length() > 100) {
+                    throw new IllegalArgumentException("Sub ID không hợp lệ");
+                }
+                normalized.add(value);
+            }
+            return List.copyOf(normalized);
+        }
+
+        private static String buildShortLinkMutation(String originUrl, List<String> subIds) {
+            StringBuilder query = new StringBuilder(
+                    "mutation{generateShortLink(input:{originUrl:")
+                    .append(jsonString(originUrl)).append(",subIds:[");
+            for (int index = 0; index < subIds.size(); index++) {
+                if (index > 0) query.append(',');
+                query.append(jsonString(subIds.get(index)));
+            }
+            return query.append("]}){shortLink}}").toString();
+        }
+
+        private static String requireOfficialShortLink(String value)
+                throws ShopeeAffiliateException {
+            if (value == null || value.isBlank() || value.length() > 2_048) {
+                throw new ShopeeAffiliateException(200,
+                        "Shopee Open API không trả về link ngắn");
+            }
+            URI uri;
+            try {
+                uri = URI.create(value.strip());
+            } catch (IllegalArgumentException exception) {
+                throw new ShopeeAffiliateException(200,
+                        "Shopee Open API trả về link ngắn không hợp lệ");
+            }
+            String host = valueOrEmpty(uri.getHost()).toLowerCase(Locale.ROOT);
+            boolean officialHost = host.equals("s.shopee.vn") || host.equals("shope.ee")
+                    || host.equals("vn.shp.ee");
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || !officialHost
+                    || uri.getRawUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)
+                    || uri.getPath() == null || uri.getPath().length() <= 1
+                    || "/an_redir".equals(uri.getPath())) {
+                throw new ShopeeAffiliateException(200,
+                        "Shopee Open API trả về link ngoài tên miền rút gọn chính thức");
+            }
+            return uri.toString();
+        }
+
+        private static URI parseEndpoint(String configured) {
+            String value = configured == null || configured.isBlank()
+                    ? DEFAULT_ENDPOINT.toString() : configured.trim();
+            URI uri;
+            try {
+                uri = URI.create(value);
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException("SHOPEE_AFFILIATE_API_URL không hợp lệ");
+            }
+            String scheme = valueOrEmpty(uri.getScheme()).toLowerCase(Locale.ROOT);
+            String host = valueOrEmpty(uri.getHost()).toLowerCase(Locale.ROOT);
+            boolean loopback = host.equals("localhost") || host.equals("127.0.0.1")
+                    || host.equals("::1");
+            if (host.isBlank() || uri.getRawQuery() != null || uri.getRawFragment() != null
+                    || uri.getRawUserInfo() != null
+                    || !(scheme.equals("https") || (scheme.equals("http") && loopback))) {
+                throw new IllegalArgumentException(
+                        "SHOPEE_AFFILIATE_API_URL phải là HTTPS hoặc HTTP loopback");
+            }
+            return uri;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> asObject(Object value) {
+            return value instanceof Map<?, ?> ? (Map<String, Object>) value : null;
+        }
+
+        private static String asString(Object value) {
+            return value instanceof String text ? text : null;
+        }
+
+        private static String graphQlErrorMessage(Object value) {
+            Map<String, Object> error = asObject(value);
+            if (error == null) return "Shopee Open API từ chối tạo link ngắn";
+            Map<String, Object> extensions = asObject(error.get("extensions"));
+            Object rawCode = extensions == null ? null : extensions.get("code");
+            String code = rawCode instanceof String || rawCode instanceof Number
+                    ? rawCode.toString() : "";
+            String message = valueOrEmpty(asString(error.get("message"))).strip();
+            String detail = "Shopee Open API" + (code.isBlank() ? "" : " " + code)
+                    + (message.isBlank() ? ": từ chối tạo link ngắn" : ": " + message);
+            return detail.length() > 240 ? detail.substring(0, 240) : detail;
+        }
+
+        private void setLastError(String message) {
+            lastError = message == null ? "" : message;
+            lastErrorAt = System.currentTimeMillis();
+        }
+
+        private String safeError(Exception exception) {
+            String message = exception.getMessage();
+            if (message == null || message.isBlank()) message = exception.getClass().getSimpleName();
+            if (!apiKey.isBlank()) message = message.replace(apiKey, "***");
+            if (!appId.isBlank()) message = message.replace(appId, "***");
+            return message.length() > 300 ? message.substring(0, 300) : message;
+        }
+    }
+
+    static final class ShopeeAffiliateException extends Exception {
+        final int statusCode;
+
+        ShopeeAffiliateException(int statusCode, String message) {
+            super(message == null ? "" : message);
+            this.statusCode = statusCode;
+        }
+    }
+
+    static final class ShopeeLinkResolver {
+        private static final int MAX_REDIRECTS = 5;
+        private static final long MIN_REQUEST_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+        private final RedirectFetcher redirectFetcher;
+        private final Semaphore requestSlots = new Semaphore(1);
+        private final Object rateLock = new Object();
+        private long nextRequestAtNanos;
+
+        ShopeeLinkResolver() {
+            this(defaultRedirectFetcher());
+        }
+
+        ShopeeLinkResolver(RedirectFetcher redirectFetcher) {
+            this.redirectFetcher = redirectFetcher;
+        }
+
+        private static RedirectFetcher defaultRedirectFetcher() {
+            HttpClient httpClient = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(3))
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .build();
+            return uri -> {
+                HttpRequest request = HttpRequest.newBuilder(uri)
+                        .timeout(Duration.ofSeconds(4))
+                        .header("User-Agent", "timgiare-shope-affiliate/1.0")
+                        .GET()
+                        .build();
+                HttpResponse<Void> response = httpClient.send(request,
+                        HttpResponse.BodyHandlers.discarding());
+                return new RedirectResponse(response.statusCode(),
+                        response.headers().firstValue("Location").orElse(""));
+            };
+        }
+
+        URI resolve(URI shortUrl) {
+            if (!requestSlots.tryAcquire()) {
+                throw new IllegalArgumentException(
+                        "Đang có quá nhiều link chia sẻ cần mở. Hãy thử lại sau");
+            }
+            try {
+                synchronized (rateLock) {
+                    long now = System.nanoTime();
+                    if (now < nextRequestAtNanos) {
+                        throw new IllegalArgumentException(
+                                "Bạn mở link chia sẻ quá nhanh. Hãy chờ một chút rồi thử lại");
+                    }
+                    nextRequestAtNanos = now + MIN_REQUEST_INTERVAL_NANOS;
+                }
+                return resolveRedirects(shortUrl);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalArgumentException(
+                        "Việc mở link chia sẻ Shopee bị gián đoạn. Hãy thử lại");
+            } catch (IOException exception) {
+                throw new IllegalArgumentException(
+                        "Không mở được link chia sẻ Shopee. Hãy mở link rồi sao chép URL shopee.vn đầy đủ");
+            } finally {
+                requestSlots.release();
+            }
+        }
+
+        private URI resolveRedirects(URI start) throws IOException, InterruptedException {
+            URI current = requireShopeeUrl(start.toString());
+            Set<String> visited = new HashSet<>();
+            for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+                current = requireShopeeUrl(current.toString());
+                String host = valueOrEmpty(current.getHost()).toLowerCase(Locale.ROOT);
+                if (isCanonicalShopeeHost(host)) return current;
+
+                if (host.equals("s.shopee.vn") && "/an_redir".equals(current.getPath())) {
+                    List<String> destinations = queryValues(valueOrEmpty(current.getRawQuery()),
+                            "origin_link");
+                    if (destinations.size() != 1 || destinations.get(0).isBlank()) {
+                        throw new IllegalArgumentException("Link chuyển hướng Shopee thiếu trang đích");
+                    }
+                    current = requireShopeeUrl(destinations.get(0));
+                    continue;
+                }
+
+                if (!isOpaqueShopeeShortUrl(current) || !visited.add(current.toString())) {
+                    throw new IllegalArgumentException("Chuỗi chuyển hướng Shopee không hợp lệ");
+                }
+                RedirectResponse response = redirectFetcher.fetch(current);
+                int status = response.statusCode();
+                if (status != 301 && status != 302 && status != 303
+                        && status != 307 && status != 308) {
+                    throw new IllegalArgumentException(
+                            "Link chia sẻ Shopee không trả về trang đích hợp lệ");
+                }
+                String location = response.location();
+                if (location == null || location.isBlank()) {
+                    throw new IllegalArgumentException(
+                            "Link chia sẻ Shopee thiếu địa chỉ chuyển hướng");
+                }
+                try {
+                    current = current.resolve(location);
+                } catch (IllegalArgumentException exception) {
+                    throw new IllegalArgumentException("Địa chỉ chuyển hướng Shopee không hợp lệ");
+                }
+            }
+            throw new IllegalArgumentException("Link chia sẻ Shopee chuyển hướng quá nhiều lần");
+        }
+
+        private static boolean isCanonicalShopeeHost(String host) {
+            return (host.equals("shopee.vn") || host.endsWith(".shopee.vn"))
+                    && !host.equals("s.shopee.vn");
+        }
+
+        @FunctionalInterface
+        interface RedirectFetcher {
+            RedirectResponse fetch(URI uri) throws IOException, InterruptedException;
+        }
+
+        record RedirectResponse(int statusCode, String location) {
+        }
+    }
+
+    static final class AffiliateRequestLimiter {
+        private final int perClientLimit;
+        private final int globalLimit;
+        private final long windowMillis;
+        private final LongSupplier clock;
+        private final Map<String, RequestWindow> clients =
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, RequestWindow> eldest) {
+                        return size() > 2_000;
+                    }
+                };
+        private long globalWindowStartedAt;
+        private int globalCount;
+
+        AffiliateRequestLimiter(int perClientLimit, int globalLimit, long windowMillis,
+                                LongSupplier clock) {
+            this.perClientLimit = perClientLimit;
+            this.globalLimit = globalLimit;
+            this.windowMillis = windowMillis;
+            this.clock = clock;
+        }
+
+        synchronized boolean allow(String clientId) {
+            long now = clock.getAsLong();
+            if (globalWindowStartedAt == 0 || now < globalWindowStartedAt
+                    || now - globalWindowStartedAt >= windowMillis) {
+                globalWindowStartedAt = now;
+                globalCount = 0;
+            }
+            if (globalCount >= globalLimit) return false;
+
+            String key = clientId == null || clientId.isBlank() ? "unknown" : clientId;
+            RequestWindow client = clients.get(key);
+            if (client == null || now < client.startedAt
+                    || now - client.startedAt >= windowMillis) {
+                client = new RequestWindow(now);
+                clients.put(key, client);
+            }
+            if (client.count >= perClientLimit) return false;
+            client.count++;
+            globalCount++;
+            return true;
+        }
+
+        static final class RequestWindow {
+            final long startedAt;
+            int count;
+
+            RequestWindow(long startedAt) {
+                this.startedAt = startedAt;
+            }
         }
     }
 

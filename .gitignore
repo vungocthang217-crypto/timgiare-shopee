@@ -5,6 +5,7 @@
 data/
 secrets/
 out/
+*.class
 server.log
 server-error.log
 

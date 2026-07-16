@@ -345,7 +345,7 @@ public final class TelegramIntegrationTest {
                 update(106, 7, USER_A, "/api_rieng") + "," +
                 update(107, 8, USER_A, PERSONAL_KEY) + "," +
                 update(108, 9, 222, "Tôi chưa đăng nhập") + "," +
-                update(109, 10, USER_A, "https://s.shopee.vn/3g24ZYB1Al.") + "," +
+                update(109, 10, USER_A, "https://shopee.vn/product/123/456.") + "," +
                 update(110, 11, USER_RACE, "/start") + "," +
                 update(111, 12, USER_RACE, "test-pass") + "," +
                 update(112, 13, USER_RACE, "/api_rieng") + "," +

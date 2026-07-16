@@ -23,7 +23,8 @@ java -cp out vn.pricecompare.App
 
 - `GET /api/health`: kiểm tra máy chủ.
 - `GET /api/search?q=tai%20nghe`: tìm sản phẩm, tính tổng và xếp giá tăng dần.
-- `GET /api/affiliate-link?url=https%3A%2F%2Fshopee.vn%2F...`: làm sạch tracking cũ, gắn Affiliate ID và tạo link Affiliate dùng trực tiếp.
+- `POST /api/affiliate-link` với JSON `{"url":"https://shopee.vn/..."}`: làm sạch tracking cũ, ưu tiên tạo link ngắn chính thức bằng Shopee Open API và tự dùng `an_redir` khi API chưa sẵn sàng.
+- `GET /api/affiliate/status`: trạng thái Open API đã lọc bí mật, số request thành công/lỗi và chế độ fallback.
 
 Tổng dự kiến được tính theo công thức:
 
@@ -42,7 +43,7 @@ Phiên bản này dùng dữ liệu demo trong `DemoShopeeSource`. Không giả 
 3. Bổ sung địa chỉ nhận hàng để ước tính phí vận chuyển.
 4. Lưu lịch sử giá và cảnh báo giảm giá.
 5. Thêm đăng nhập người dùng của Săn Giá.
-6. Kết nối Shopee Affiliate bằng cơ chế cấp quyền hợp lệ và trả `affiliateUrl` từ backend.
+6. Khi được Shopee cấp quyền dữ liệu, nối `productOfferV2` để lấy sản phẩm và hoa hồng ước tính thật.
 
 Không thu thập hoặc lưu mật khẩu Shopee. Link thường vẫn hoạt động khi chưa có Affiliate; khi có quyền Affiliate, backend sẽ ưu tiên trả link theo dõi hoa hồng.
 
@@ -70,6 +71,9 @@ Các lệnh chính gồm `/skill`, `/tim_gia_re`, `/trang_thai`, `/dang_xuat`, `
 
 Cấu hình chính trong `.env`:
 
+- `SHOPEE_AFFILIATE_APP_ID`: AppID trong trang **API của tôi**; không dùng Affiliate ID để thay thế nếu cổng Shopee chưa cấp AppID.
+- `SHOPEE_AFFILIATE_API_KEY`: API key bí mật (tài liệu xác thực gọi là `Secret`); chỉ lưu phía backend.
+- `SHOPEE_AFFILIATE_API_URL`: giữ mặc định `https://open-api.affiliate.shopee.vn/graphql`.
 - `TELEGRAM_BOT_TOKEN`: token do `@BotFather` cấp.
 - `BOT_ACCESS_PASSWORD_SHA256`: SHA-256 dạng 64 ký tự hex của mật khẩu truy cập; không lưu mật khẩu thô.
 - `BOT_ADMIN_USER_IDS`: Telegram **user ID** được bỏ qua bước nhập mật khẩu, nhiều ID cách nhau bằng dấu phẩy; có thể để trống.
@@ -124,26 +128,36 @@ curl http://127.0.0.1:8080/api/telegram/status
 
 Trong lúc chưa có quyền truy cập dữ liệu, giao diện cung cấp nút **Xem kết quả thật trên Shopee** cho từng từ khóa và luôn gắn nhãn rõ dữ liệu so sánh demo.
 
-## Affiliate không cần API
+## Affiliate và link ngắn Shopee Open API
 
-Dự án đã được gắn Affiliate ID `17331370024`. Mỗi link web có Sub ID dạng `timgiare-<click-id>-web-compare-v1`; link do Telegram bot tạo dùng nguồn `telegram-bot`. Không cần mở cửa sổ cấu hình; dán link Shopee vào **Công cụ Affiliate** để nhận link hoa hồng ngay. Dự án không nhận hoặc lưu mật khẩu, OTP hay cookie Shopee.
+Dự án đã được gắn Affiliate ID dự phòng `17331370024`. Mỗi link web có Sub ID dạng `timgiare-<click-id>-web-compare-v1`; link do Telegram bot tạo dùng nguồn `telegram-bot`. Dự án không nhận hoặc lưu mật khẩu, OTP hay cookie Shopee.
 
-Kiểm tra tích hợp Telegram + Gemini bằng máy chủ giả lập cục bộ, không cần token/API key thật:
+Khi có đủ `SHOPEE_AFFILIATE_APP_ID` và `SHOPEE_AFFILIATE_API_KEY`, backend ký request và gọi mutation `generateShortLink`. Kết quả hợp lệ là link ngắn do Shopee cấp, ví dụ `https://s.shopee.vn/3g24ZYB1Al`; **Công cụ Affiliate** trên web và Telegram sẽ dùng link này để chia sẻ. Các card dữ liệu demo và nút tìm kiếm vẫn dùng link `an_redir` để tránh tốn quota API. API key không được đưa xuống JavaScript, trả về JSON hay ghi vào log.
 
-```bat
-javac -encoding UTF-8 -d out src\main\java\vn\pricecompare\App.java
-javac -encoding UTF-8 -cp out -d out src\test\java\vn\pricecompare\TelegramIntegrationTest.java
-java -cp out vn.pricecompare.TelegramIntegrationTest
-```
-
-Khi có cấu hình, link Shopee được tạo theo dạng chuyển hướng chính thức:
+Nếu chưa được Shopee cấp quyền, thiếu một trong hai thông tin, API trả lỗi GraphQL/HTTP, timeout hoặc trả tên miền không hợp lệ, hệ thống không tự bịa mã ngắn. Nó tự quay về link Affiliate đầy đủ:
 
 ```text
 https://s.shopee.vn/an_redir?origin_link=...&affiliate_id=...&sub_id=...
 ```
 
-Tại mục **Công cụ Affiliate**, dán một link sản phẩm thật thuộc `shopee.vn` rồi nhấn **Tạo link**. Backend Java kiểm tra tên miền, mã hóa link gốc và tạo link mới. Có thể sao chép link kết quả để chia sẻ hoặc mở thử để xác nhận nó chuyển về đúng sản phẩm. Link đã có cùng Affiliate ID sẽ không bị bọc thêm lần nữa; link có Affiliate ID khác sẽ bị từ chối.
+Ảnh tài khoản có `AppID: --` và `API key: --` nghĩa là chưa thể gọi thật. Xem được tài liệu API không đồng nghĩa đã có quyền; cần bấm **liên hệ với chúng tôi/Apply** trong cổng Affiliate và chờ Shopee duyệt. AppID của Open API không được suy đoán từ Affiliate ID `17331370024`.
 
-Link dạng `https://s.shopee.vn/3g24ZYB1Al` chứa mã ngắn do máy chủ Shopee cấp. Dự án không tự tạo giả mã này. Giao diện có nút mở trang **Custom Link** chính thức; dán link Affiliate đã tạo vào đó để Shopee trả về link ngắn chính thức.
+Shopee hiện ghi giới hạn 8.000 request/giờ. Endpoint web dùng POST JSON, giới hạn 15 lần/phút mỗi IP và 60 lần/phút toàn web; đồng thời chỉ cho tối đa 1 request Open API và 1 request giải mã link ngắn chạy cùng lúc. Khi chạy Cloudflare Tunnel cục bộ, ứng dụng chỉ tin `CF-Connecting-IP` nếu kết nối trực tiếp đến từ loopback; người truy cập trực tiếp từ Internet không thể giả header này để né hạn mức. Open API còn được tự ghìm ở mức tối đa khoảng 7.200 request/giờ. Ứng dụng không retry mutation tự động; khi Open API bận, gặp giới hạn hoặc lỗi, nó trả link dài ngay để không làm gián đoạn. Chữ ký dùng Unix time theo giây, vì vậy Armbian phải bật NTP. Xem lỗi an toàn bằng `GET /api/affiliate/status`; `configured` chỉ nói đã điền cấu hình, còn `hasSucceeded` mới xác nhận đã từng tạo link ngắn thành công. Phản hồi này không chứa AppID hoặc API key.
+
+Kiểm tra tích hợp Telegram + Gemini bằng máy chủ giả lập cục bộ, không cần token/API key thật:
+
+```bat
+javac -encoding UTF-8 -d out src\main\java\vn\pricecompare\App.java
+javac -encoding UTF-8 -cp out -d out src\test\java\vn\pricecompare\ShopeeAffiliateClientTest.java
+java -cp out vn.pricecompare.ShopeeAffiliateClientTest
+javac -encoding UTF-8 -cp out -d out src\test\java\vn\pricecompare\TelegramIntegrationTest.java
+java -cp out vn.pricecompare.TelegramIntegrationTest
+```
+
+Tại mục **Công cụ Affiliate**, dán link thuộc `shopee.vn`, `shope.ee` hoặc `vn.shp.ee` rồi nhấn **Tạo link**. Backend Java kiểm tra tên miền, mã hóa link gốc và tạo link mới. Có thể sao chép link kết quả để chia sẻ hoặc mở thử để xác nhận nó chuyển về đúng sản phẩm. Link đã có cùng Affiliate ID sẽ không bị bọc thêm lần nữa; link có Affiliate ID khác sẽ bị từ chối.
+
+Với link chia sẻ mờ như `s.shopee.vn/<mã>`, `shope.ee/<mã>` hoặc `vn.shp.ee/...`, backend mở tối đa 5 bước chuyển hướng, chỉ chấp nhận HTTPS trên tên miền Shopee rồi lấy URL `shopee.vn` cuối. Cách này loại tracking Affiliate cũ trước khi tạo link mới. Nếu không xác minh được trang đích, hệ thống yêu cầu người dùng mở link và sao chép URL đầy đủ thay vì bọc hai lớp rồi tuyên bố sai về hoa hồng.
+
+Chi tiết chính thức: [Authentication](https://affiliate.shopee.vn/open_api/document?type=authentication) và [Get Short Link](https://affiliate.shopee.vn/open_api/list?type=short_link).
 
 Backend loại bỏ các tham số tracking cũ như `mmp_pid`, `uls_trackid` và `utm_*` trước khi tạo link mới. `sub_id` được tạo theo cấu trúc 5 phần: `sub-publisher-click-id-referral-source-custom1-custom2`, ví dụ `timgiare-a1b2c3d4-web-compare-v1`.

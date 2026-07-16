@@ -43,6 +43,10 @@ TELEGRAM_BOT_TOKEN=replace-with-token-from-botfather
 BOT_ACCESS_PASSWORD_SHA256=replace-with-64-character-sha256-hex
 BOT_ADMIN_USER_IDS=
 
+SHOPEE_AFFILIATE_APP_ID=
+SHOPEE_AFFILIATE_API_KEY=
+SHOPEE_AFFILIATE_API_URL=https://open-api.affiliate.shopee.vn/graphql
+
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.5-flash
 
@@ -59,6 +63,8 @@ PERSONAL_GEMINI_MIN_INTERVAL_SECONDS=5
 `BOT_ADMIN_USER_IDS` là Telegram user ID của quản trị viên được bỏ qua bước nhập mật khẩu, không phải ID nhóm. Có thể để trống; nếu có nhiều ID thì ngăn cách bằng dấu phẩy. Không dùng danh sách Chat ID làm hàng rào truy cập nữa: mọi người có thể mở bot, nhưng phải đăng nhập đúng mật khẩu.
 
 `GEMINI_API_KEY` là API chung của chủ bot. Để trống thì bot vẫn tạo link Affiliate và người dùng vẫn có thể chọn API riêng; chỉ chế độ API chung không trả lời AI. Tạo key theo [hướng dẫn Gemini API chính thức](https://ai.google.dev/gemini-api/docs/api-key).
+
+Hai biến Shopee chỉ được điền khi trang **API của tôi** đã hiện AppID và API key thật. Nếu trang vẫn hiện `--`, cứ để trống: bot dùng link Affiliate đầy đủ `an_redir` và tự chuyển sang link `s.shopee.vn/<mã>` sau khi được cấp quyền rồi cấu hình lại. AppID Open API không được tự thay bằng Affiliate ID; API key/Secret chỉ nằm trong `.env`, không gửi qua chat. Đồng hồ phải bật NTP vì chữ ký dùng Unix time theo giây. Shopee hiện ghi giới hạn 8.000 request/giờ; khi API lỗi hoặc hết hạn mức, ứng dụng không retry mà trả link dài. Web còn giới hạn 15 lượt/phút mỗi IP và 60 lượt/phút toàn hệ thống để chống spam; `CF-Connecting-IP` chỉ được tin khi Cloudflare Tunnel kết nối vào app qua loopback.
 
 Hai nhóm hạn mức mặc định:
 
@@ -93,6 +99,7 @@ Kiểm tra web và bot:
 ```sh
 curl http://127.0.0.1:8080/api/health
 curl http://127.0.0.1:8080/api/telegram/status
+curl http://127.0.0.1:8080/api/affiliate/status
 docker compose logs --tail=100 timgiare
 ```
 
@@ -111,7 +118,7 @@ Luồng thử trên Telegram:
 2. Gửi mật khẩu truy cập.
 3. Bấm `/skill` để xem đang dùng API của ai, lượt còn lại và giờ mở lại. Chọn `/api_chung`, `/api_rieng`, `/cap_nhat_api` hoặc `/xoa_api` ngay trong mục này.
 4. Gõ câu hỏi trực tiếp như hội thoại bình thường; không bắt buộc dùng `/ai`.
-5. Gửi link sản phẩm Shopee để nhận link Affiliate.
+5. Gửi link sản phẩm Shopee để nhận link ngắn chính thức; nếu Open API chưa được cấp quyền thì nhận link Affiliate đầy đủ dùng trực tiếp.
 6. Gửi `/tim_gia_re chuột không dây` để nhận link tìm kiếm Shopee sắp giá thấp → cao đã gắn Affiliate. Có thể gửi riêng `/tim_gia_re` rồi nhập tên ở tin nhắn kế tiếp; dùng `/huy` để hủy.
 
 Dùng `/skill` để xem và đổi nguồn API, `/trang_thai` để xem quota, `/reset` để xóa ngữ cảnh AI trong RAM và `/dang_xuat` để xóa hồ sơ riêng. `/che_do` cũ vẫn hoạt động như bí danh của `/skill`. Menu lệnh và phản hồi đều bằng tiếng Việt.
