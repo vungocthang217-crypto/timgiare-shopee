@@ -11,14 +11,31 @@ $edgeProfile = Join-Path $InstallRoot "edge-profile"
 function Refresh-Path {
     $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $env:Path = "$machinePath;$userPath"
+    $knownPaths = [Collections.Generic.List[string]]::new()
+    $knownPaths.Add("$env:ProgramFiles\Git\cmd")
+    $knownPaths.Add("$env:ProgramFiles\nodejs")
+    $javaRoots = Get-ChildItem -Path "$env:ProgramFiles\Microsoft" `
+        -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue
+    foreach ($javaRoot in $javaRoots) {
+        $knownPaths.Add((Join-Path $javaRoot.FullName "bin"))
+    }
+    $existingKnownPaths = @($knownPaths | Where-Object { Test-Path -LiteralPath $_ })
+    $env:Path = (@($machinePath, $userPath) + $existingKnownPaths) -join ";"
 }
 
 function Ensure-WingetPackage([string]$CommandName, [string]$PackageId, [string]$DisplayName) {
+    Refresh-Path
     if (Get-Command $CommandName -ErrorAction SilentlyContinue) { return }
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if (-not $winget) {
         throw "May chua co winget. Hay cai App Installer/winget cua Microsoft roi chay lai lenh."
+    }
+    & $winget.Source list --id $PackageId --exact --accept-source-agreements | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Refresh-Path
+        if (Get-Command $CommandName -ErrorAction SilentlyContinue) { return }
+        if ($CommandName -eq "msedge.exe") { return }
+        throw "$DisplayName da cai nhung Windows chua tim thay lenh. Hay khoi dong lai PowerShell roi chay lai."
     }
     Write-Host "Dang cai $DisplayName..." -ForegroundColor Cyan
     & $winget.Source install --id $PackageId --exact --silent `
