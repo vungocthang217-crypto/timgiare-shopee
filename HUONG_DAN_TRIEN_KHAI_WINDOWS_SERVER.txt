@@ -11,6 +11,9 @@ Lenh nay se tu:
 - Hoi token Telegram, Gemini API chung va mat khau ngay tren may (ky tu nhap se bi an).
 - Tao .env cuc bo, mo Edge profile rieng, cho dang nhap Shopee va bat bot.
 
+Muon bat buoc nhap lai Telegram token, Gemini API chung va mat khau bot:
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/vungocthang217-crypto/timgiare-shopee/main/install-windows.ps1'))) -Reconfigure"
+
 Repository can o che do Public thi lenh raw GitHub tren moi tai duoc ma khong can
 GitHub token. Khong commit .env, data, secrets hoac profile Edge len GitHub.
 

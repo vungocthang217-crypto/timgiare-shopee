@@ -1,5 +1,6 @@
 param(
-    [string]$InstallRoot = "C:\ShopeeBot"
+    [string]$InstallRoot = "C:\ShopeeBot",
+    [switch]$Reconfigure
 )
 
 $ErrorActionPreference = "Stop"
@@ -138,7 +139,7 @@ Set-EnvValue $envFile "BOT_USERS_FILE" "data/bot-users.enc"
 Set-EnvValue $envFile "BOT_MASTER_KEY_FILE" "secrets/bot-master.key"
 
 $currentToken = Get-EnvValue $envFile "TELEGRAM_BOT_TOKEN"
-if (-not $currentToken -or $currentToken -eq "replace-with-token-from-botfather") {
+if ($Reconfigure -or -not $currentToken -or $currentToken -eq "replace-with-token-from-botfather") {
     $token = Read-SecretText "Nhap TELEGRAM_BOT_TOKEN (ky tu se bi an)"
     if (-not $token) { throw "TELEGRAM_BOT_TOKEN khong duoc de trong." }
     Set-EnvValue $envFile "TELEGRAM_BOT_TOKEN" $token
@@ -146,7 +147,7 @@ if (-not $currentToken -or $currentToken -eq "replace-with-token-from-botfather"
 }
 
 $currentGeminiKey = Get-EnvValue $envFile "GEMINI_API_KEY"
-if (-not $currentGeminiKey) {
+if ($Reconfigure -or -not $currentGeminiKey) {
     $geminiKey = Read-SecretText "Nhap GEMINI_API_KEY chung cua chu bot (Enter neu chua co)"
     if ($geminiKey) {
         Set-EnvValue $envFile "GEMINI_API_KEY" $geminiKey
@@ -155,7 +156,8 @@ if (-not $currentGeminiKey) {
 }
 
 $currentPasswordHash = Get-EnvValue $envFile "BOT_ACCESS_PASSWORD_SHA256"
-if (-not $currentPasswordHash -or $currentPasswordHash -eq "replace-with-64-character-sha256-hex") {
+if ($Reconfigure -or -not $currentPasswordHash -or
+        $currentPasswordHash -eq "replace-with-64-character-sha256-hex") {
     $password = Read-SecretText "Tao mat khau truy cap bot (ky tu se bi an)"
     if (-not $password) { throw "Mat khau truy cap bot khong duoc de trong." }
     Set-EnvValue $envFile "BOT_ACCESS_PASSWORD_SHA256" (Get-Sha256 $password)
