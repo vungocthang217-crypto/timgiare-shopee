@@ -118,13 +118,13 @@ $edgeExe = [string]$edgeCandidates[0]
 
 if (Test-Path -LiteralPath (Join-Path $projectDir ".git")) {
     Write-Host "Dang cap nhat ma nguon..." -ForegroundColor Cyan
-    & git -C $projectDir pull --ff-only
+    & git -c credential.helper= -C $projectDir pull --ff-only
     if ($LASTEXITCODE -ne 0) { throw "Khong cap nhat duoc ma nguon. Kiem tra thay doi cuc bo." }
 } elseif (Test-Path -LiteralPath $projectDir) {
     throw "Thu muc $projectDir da ton tai nhung khong phai Git repository. Hay doi InstallRoot."
 } else {
     Write-Host "Dang tai ma nguon tu GitHub..." -ForegroundColor Cyan
-    & git clone $repoUrl $projectDir
+    & git -c credential.helper= clone $repoUrl $projectDir
     if ($LASTEXITCODE -ne 0) { throw "Khong tai duoc repository GitHub." }
 }
 
