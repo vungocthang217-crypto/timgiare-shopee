@@ -8,7 +8,7 @@ Mo PowerShell bang quyen Administrator va chay:
 Lenh nay se tu:
 - Cai/kiem tra Git, Java JDK 17, Node.js LTS va Microsoft Edge bang winget.
 - Tai code vao C:\ShopeeBot\timgiare-shopee.
-- Hoi token Telegram va mat khau ngay tren may (ky tu nhap se bi an).
+- Hoi token Telegram, Gemini API chung va mat khau ngay tren may (ky tu nhap se bi an).
 - Tao .env cuc bo, mo Edge profile rieng, cho dang nhap Shopee va bat bot.
 
 Repository can o che do Public thi lenh raw GitHub tren moi tai duoc ma khong can
@@ -58,6 +58,9 @@ Dam bao co cac dong sau:
   SHOPEE_SESSION_KEEPALIVE_MINUTES=10
 
 Giu nguyen TELEGRAM_BOT_TOKEN va cac khoa bi mat cua ban trong .env.
+Neu muon moi nguoi dung API Gemini chung cua chu bot, dien:
+  GEMINI_API_KEY=API_KEY_GEMINI_CUA_BAN
+Sau khi bot chay, nguoi dung chon /api_chung tren Telegram.
 
 5. CHAY BOT
 - Tat bot o may cu truoc.

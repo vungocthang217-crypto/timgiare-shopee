@@ -128,6 +128,15 @@ if (-not $currentToken -or $currentToken -eq "replace-with-token-from-botfather"
     $token = $null
 }
 
+$currentGeminiKey = Get-EnvValue $envFile "GEMINI_API_KEY"
+if (-not $currentGeminiKey) {
+    $geminiKey = Read-SecretText "Nhap GEMINI_API_KEY chung cua chu bot (Enter neu chua co)"
+    if ($geminiKey) {
+        Set-EnvValue $envFile "GEMINI_API_KEY" $geminiKey
+    }
+    $geminiKey = $null
+}
+
 $currentPasswordHash = Get-EnvValue $envFile "BOT_ACCESS_PASSWORD_SHA256"
 if (-not $currentPasswordHash -or $currentPasswordHash -eq "replace-with-64-character-sha256-hex") {
     $password = Read-SecretText "Tao mat khau truy cap bot (ky tu se bi an)"
