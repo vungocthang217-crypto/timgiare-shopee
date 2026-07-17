@@ -15,8 +15,14 @@ function Refresh-Path {
     $knownPaths = [Collections.Generic.List[string]]::new()
     $knownPaths.Add("$env:ProgramFiles\Git\cmd")
     $knownPaths.Add("$env:ProgramFiles\nodejs")
-    $javaRoots = Get-ChildItem -Path "$env:ProgramFiles\Microsoft" `
-        -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue
+    $javaRoots = @(
+        Get-ChildItem -Path "$env:ProgramFiles\Microsoft" `
+            -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue
+        Get-ChildItem -Path "$env:ProgramFiles\Eclipse Adoptium" `
+            -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue
+        Get-ChildItem -Path "$env:ProgramFiles\Java" `
+            -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue
+    )
     foreach ($javaRoot in $javaRoots) {
         $knownPaths.Add((Join-Path $javaRoot.FullName "bin"))
     }
@@ -93,7 +99,7 @@ Write-Host "=== CAI BOT TIMGIARE SHOPEE TREN WINDOWS ===" -ForegroundColor Green
 New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
 
 Ensure-WingetPackage "git.exe" "Git.Git" "Git"
-Ensure-WingetPackage "java.exe" "Microsoft.OpenJDK.17" "Java JDK 17"
+Ensure-WingetPackage "javac.exe" "Microsoft.OpenJDK.17" "Java JDK 17"
 Ensure-WingetPackage "node.exe" "OpenJS.NodeJS.LTS" "Node.js LTS"
 
 $edgeCandidates = @(@(

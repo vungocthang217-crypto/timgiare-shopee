@@ -28,8 +28,22 @@ if /i "%TELEGRAM_BOT_TOKEN%"=="replace-with-token-from-botfather" echo CANH BAO:
 if not defined BOT_ACCESS_PASSWORD_SHA256 echo CANH BAO: BOT_ACCESS_PASSWORD_SHA256 dang trong.
 if /i "%BOT_ACCESS_PASSWORD_SHA256%"=="replace-with-64-character-sha256-hex" echo CANH BAO: Hay dien BOT_ACCESS_PASSWORD_SHA256 that trong .env.
 
+set "JAVAC_EXE="
+for /f "delims=" %%J in ('where javac.exe 2^>nul') do if not defined JAVAC_EXE set "JAVAC_EXE=%%J"
+for /d %%D in ("%ProgramFiles%\Microsoft\jdk-17*") do if not defined JAVAC_EXE if exist "%%~fD\bin\javac.exe" set "JAVAC_EXE=%%~fD\bin\javac.exe"
+for /d %%D in ("%ProgramFiles%\Eclipse Adoptium\jdk-17*") do if not defined JAVAC_EXE if exist "%%~fD\bin\javac.exe" set "JAVAC_EXE=%%~fD\bin\javac.exe"
+for /d %%D in ("%ProgramFiles%\Java\jdk-17*") do if not defined JAVAC_EXE if exist "%%~fD\bin\javac.exe" set "JAVAC_EXE=%%~fD\bin\javac.exe"
+if not defined JAVAC_EXE (
+  echo LOI: Khong tim thay Java JDK 17 hoac javac.exe.
+  echo Hay chay lai install-windows.ps1 de cai du Java JDK 17.
+  pause
+  exit /b 1
+)
+for %%J in ("%JAVAC_EXE%") do set "JAVA_EXE=%%~dpJjava.exe"
+if not exist "%JAVA_EXE%" set "JAVA_EXE=java.exe"
+
 if not exist out mkdir out
-javac -encoding UTF-8 -d out src\main\java\vn\pricecompare\App.java
+"%JAVAC_EXE%" -encoding UTF-8 -d out src\main\java\vn\pricecompare\App.java
 if errorlevel 1 (
   echo.
   echo Khong the bien dich du an. Hay chup man hinh loi gui cho Codex.
@@ -46,7 +60,7 @@ if /i "%WEB_ENABLED%"=="false" (
 echo Khong dong cua so nay khi bot dang chay.
 echo Nhan Ctrl+C de tat server.
 echo.
-java -cp out vn.pricecompare.App
+"%JAVA_EXE%" -cp out vn.pricecompare.App
 echo.
 echo Server da dung.
 pause
