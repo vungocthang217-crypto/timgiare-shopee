@@ -1,0 +1,89 @@
+HUONG DAN CHAY BOT TREN MAY WINDOWS / WINDOWS SERVER KHAC
+=========================================================
+
+CAI NHANH BANG 1 LENH TU GITHUB
+Mo PowerShell bang quyen Administrator va chay:
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm 'https://raw.githubusercontent.com/vungocthang217-crypto/timgiare-shopee/main/install-windows.ps1' | iex"
+
+Lenh nay se tu:
+- Cai/kiem tra Git, Java JDK 17, Node.js LTS va Microsoft Edge bang winget.
+- Tai code vao C:\ShopeeBot\timgiare-shopee.
+- Hoi token Telegram va mat khau ngay tren may (ky tu nhap se bi an).
+- Tao .env cuc bo, mo Edge profile rieng, cho dang nhap Shopee va bat bot.
+
+Repository can o che do Public thi lenh raw GitHub tren moi tai duoc ma khong can
+GitHub token. Khong commit .env, data, secrets hoac profile Edge len GitHub.
+
+LUU Y QUAN TRONG
+- Chi chay 1 ban bot voi cung mot TELEGRAM_BOT_TOKEN tai mot thoi diem.
+- Neu chay hai may cung luc, Telegram va tab Shopee se tranh nhau, gay mat ten/gia/hoa hong.
+- Windows Server can ban co giao dien Desktop Experience, khong dung Server Core.
+- Khong gui file .env hoac token Telegram cho nguoi khac.
+
+1. CAI PHAN MEM
+- Java JDK 17 (phai co ca lenh java va javac).
+- Node.js ban LTS.
+- Microsoft Edge.
+
+Kiem tra trong Command Prompt:
+  java -version
+  javac -version
+  node --version
+
+2. CHEP DU AN SANG MAY MOI
+- Chep toan bo thu muc shopee-price-compare.
+- Chep file .env de giu cau hinh bot.
+- Neu can giu tai khoan bot da luu, chep ca hai muc data va secrets.
+  File data/bot-users.enc chi doc duoc khi co dung secrets/bot-master.key.
+- Khong dua cac file nay len GitHub hoac noi cong khai.
+
+3. MO EDGE BANG PROFILE RIENG
+Tao thu muc, vi du:
+  C:\ShopeeBot\edge-profile
+
+Mo Command Prompt va chay (sua duong dan Edge neu may cai o vi tri khac):
+  "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9223 --user-data-dir="C:\ShopeeBot\edge-profile" https://affiliate.shopee.vn/offer/custom_link
+
+- Dang nhap tai khoan Shopee Affiliate trong cua so Edge nay.
+- Khong mo them tab trong profile nay. Bot se dung lai dung 1 tab.
+- Khong dong Edge khi bot dang hoat dong.
+
+4. CAU HINH .ENV
+Dam bao co cac dong sau:
+  WEB_ENABLED=false
+  BIND_ADDRESS=127.0.0.1
+  SHOPEE_BROWSER_SHORTENER_SCRIPT=scripts/shopee-custom-link.mjs
+  SHOPEE_BROWSER_PRODUCT_SCRIPT=scripts/shopee-product-info.mjs
+  SHOPEE_BROWSER_COMMISSION_SCRIPT=scripts/shopee-product-commission.mjs
+  SHOPEE_SESSION_KEEPALIVE_MINUTES=10
+
+Giu nguyen TELEGRAM_BOT_TOKEN va cac khoa bi mat cua ban trong .env.
+
+5. CHAY BOT
+- Tat bot o may cu truoc.
+- Tai may moi, mo thu muc du an va chay run.bat.
+- Gui mot link Shopee cho bot de kiem tra ten, gia, hoa hong va link rut gon.
+- Kiem tra Edge van chi con 1 tab.
+
+6. TU CHAY KHI WINDOWS KHOI DONG
+Mo Task Scheduler -> Create Task:
+
+Tac vu Edge:
+- Trigger: At log on.
+- Chon Run only when user is logged on.
+- Program: duong dan msedge.exe.
+- Arguments:
+  --remote-debugging-port=9223 --user-data-dir="C:\ShopeeBot\edge-profile" https://affiliate.shopee.vn/offer/custom_link
+
+Tac vu bot:
+- Trigger: At log on, Delay 30 seconds.
+- Program: duong dan day du den run.bat.
+- Start in: thu muc shopee-price-compare.
+- Chon Run only when user is logged on.
+
+7. TRANH MAT PHIEN DANG NHAP
+- Bot tu chuyen trang/tai lai tab Shopee Affiliate moi 10 phut de giu phien.
+- Shopee van co the bat dang nhap lai vi ly do bao mat; khong co cach an toan de dam bao
+  phien ton tai vinh vien.
+- Neu tab hien trang dang nhap, dang nhap lai tren chinh profile Edge nay.
+- Dat Windows khong Sleep/Hibernate trong luc server dang chay.
