@@ -95,19 +95,19 @@ Ensure-WingetPackage "git.exe" "Git.Git" "Git"
 Ensure-WingetPackage "java.exe" "Microsoft.OpenJDK.17" "Java JDK 17"
 Ensure-WingetPackage "node.exe" "OpenJS.NodeJS.LTS" "Node.js LTS"
 
-$edgeCandidates = @(
-    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
-) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
-if (-not $edgeCandidates) {
-    Ensure-WingetPackage "msedge.exe" "Microsoft.Edge" "Microsoft Edge"
-    $edgeCandidates = @(
+$edgeCandidates = @(@(
         "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
         "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+if (-not $edgeCandidates) {
+    Ensure-WingetPackage "msedge.exe" "Microsoft.Edge" "Microsoft Edge"
+    $edgeCandidates = @(@(
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
 }
 if (-not $edgeCandidates) { throw "Khong tim thay Microsoft Edge sau khi cai." }
-$edgeExe = $edgeCandidates[0]
+$edgeExe = [string]$edgeCandidates[0]
 
 if (Test-Path -LiteralPath (Join-Path $projectDir ".git")) {
     Write-Host "Dang cap nhat ma nguon..." -ForegroundColor Cyan
